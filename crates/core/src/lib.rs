@@ -14,4 +14,4 @@ pub use output::Output;
 pub use place::{Place, Source};
 pub use runner::{Exit, RunEvent, Spec};
 pub use scripts::ScriptDir;
-pub use store::{Error, Settings, Store, name_problem, on_path, resolve_dir};
+pub use store::{Error, Settings, Store, is_cmd, name_problem, on_path, resolve_dir};

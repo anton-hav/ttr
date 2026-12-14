@@ -78,8 +78,8 @@ pub struct Settings {
     pub force_color: bool,
     /// Seconds a stopped task has to exit before it is killed.
     pub stop_timeout_secs: u64,
-    /// The program and its arguments the command goes after. Empty: `sh -c`, or `cmd /C` on
-    /// Windows.
+    /// The program and its arguments the command goes after. Empty: `sh -c`; on Windows Git's
+    /// `sh -c` if Git is installed, else `cmd /C`.
     pub shell: Vec<String>,
     /// The program that runs `.ps1` scripts, and its arguments before `-EncodedCommand`. Empty:
     /// `pwsh -NoProfile -NonInteractive`, or Windows PowerShell where `pwsh` isn't installed.
@@ -115,7 +115,14 @@ impl Settings {
         if !self.shell.is_empty() {
             return self.shell.clone();
         }
-        if cfg!(windows) { vec!["cmd".into(), "/C".into()] } else { vec!["sh".into(), "-c".into()] }
+        if !cfg!(windows) {
+            return vec!["sh".into(), "-c".into()];
+        }
+        static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        match FOUND.get_or_init(|| windows_sh(std::env::var_os("PATH"), &program_folders())) {
+            Some(sh) => vec![sh.display().to_string(), "-c".into()],
+            None => vec!["cmd".into(), "/C".into()],
+        }
     }
 
     /// What runs a `.ps1` script, before `-EncodedCommand` and the command.
@@ -139,6 +146,48 @@ pub fn on_path(program: &str) -> bool {
         vec![program.to_owned()]
     };
     std::env::split_paths(&path).any(|dir| names.iter().any(|name| dir.join(name).is_file()))
+}
+
+/// Whether a shell setting is `cmd`, which takes one line and its own syntax.
+pub fn is_cmd(shell: &[String]) -> bool {
+    shell.first().is_some_and(|program| {
+        let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_lowercase();
+        name == "cmd" || name == "cmd.exe"
+    })
+}
+
+/// Where programs are installed on Windows: Program Files, and the user's own.
+fn program_folders() -> Vec<PathBuf> {
+    ["ProgramFiles", "ProgramW6432", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|dir| {
+            let dir = PathBuf::from(dir);
+            if dir.ends_with("Local") || dir.to_string_lossy().ends_with("AppData\\Local") {
+                dir.join("Programs")
+            } else {
+                dir
+            }
+        })
+        .collect()
+}
+
+/// Git for Windows' `sh.exe`: on `PATH`, next to the `git.exe` of `PATH`, or where Git is
+/// installed by default. WSL's `bash.exe` in System32 isn't it: it runs in Linux, apart from
+/// Windows' folders and variables.
+fn windows_sh(path: Option<std::ffi::OsString>, installed: &[PathBuf]) -> Option<PathBuf> {
+    let dirs: Vec<PathBuf> = path.map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let fine =
+        |file: &Path| file.is_file() && !file.to_string_lossy().to_lowercase().contains("system32");
+    if let Some(sh) = dirs.iter().map(|dir| dir.join("sh.exe")).find(|f| fine(f)) {
+        return Some(sh);
+    }
+    // git.exe is in <Git>\cmd, <Git>\bin or <Git>\mingw64\bin; sh.exe in <Git>\bin.
+    let from_git = dirs.iter().filter(|dir| dir.join("git.exe").is_file()).flat_map(|dir| {
+        dir.ancestors().take(3).map(|root| root.join("bin").join("sh.exe")).collect::<Vec<_>>()
+    });
+    let default = installed.iter().map(|dir| dir.join("Git").join("bin").join("sh.exe"));
+    from_git.chain(default).find(|f| fine(f))
 }
 
 /// The folder a task runs in: `dir` as written, against `base`, the folder ttr started in.
@@ -234,6 +283,41 @@ mod tests {
         assert_eq!(settings.max_lines, 10);
         assert!(settings.force_color);
         assert_eq!(settings.shell().len(), 2);
+        assert!(is_cmd(&["C:\\Windows\\cmd.EXE".into(), "/C".into()]));
+        assert!(!is_cmd(&["sh".into(), "-c".into()]));
+    }
+
+    /// GitHub's Windows runners have Git: its sh must be found there.
+    #[cfg(windows)]
+    #[test]
+    fn windows_with_git_runs_sh() {
+        let git = std::process::Command::new("git").arg("--version").output().is_ok();
+        let shell = Settings::default().shell();
+        assert_eq!(is_cmd(&shell), !git, "{shell:?}");
+    }
+
+    #[test]
+    fn finds_gits_sh_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = dir.path().join("Git");
+        for folder in ["cmd", "bin"] {
+            std::fs::create_dir_all(git.join(folder)).unwrap();
+        }
+        std::fs::write(git.join("cmd").join("git.exe"), "").unwrap();
+        let path = |dirs: &[PathBuf]| Some(std::env::join_paths(dirs).unwrap());
+        // No sh.exe anywhere.
+        assert_eq!(windows_sh(path(&[git.join("cmd")]), &[dir.path().into()]), None);
+        std::fs::write(git.join("bin").join("sh.exe"), "").unwrap();
+        let sh = Some(git.join("bin").join("sh.exe"));
+        // Next to git.exe, at the default place, or on PATH.
+        assert_eq!(windows_sh(path(&[git.join("cmd")]), &[]), sh);
+        assert_eq!(windows_sh(None, &[dir.path().into()]), sh);
+        assert_eq!(windows_sh(path(&[git.join("bin")]), &[]), sh);
+        // Never System32's.
+        let system = dir.path().join("System32");
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::write(system.join("sh.exe"), "").unwrap();
+        assert_eq!(windows_sh(path(&[system]), &[]), None);
     }
 
     #[test]

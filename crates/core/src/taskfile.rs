@@ -229,15 +229,19 @@ pub enum Dialect {
 /// What the shell gets. One part goes as it is. With includes, for `sh`: each included part runs
 /// in a function of the same shell, so `return` ends it and what it sets stays; marker lines say
 /// where each part starts and how it ended, and a failure ends the run with its code. For
-/// `cmd /C`, which takes one line: every command, joined by `&&`. For PowerShell: see
-/// [`powershell`].
+/// `cmd /C`, which takes one line: every command, joined by `&&`, with `$NAME` and `${NAME}` as
+/// cmd writes them, `%NAME%`. For PowerShell: see [`powershell`].
 pub fn shell_command(parts: &[Part], dialect: Dialect) -> String {
     if dialect == Dialect::PowerShell {
         return powershell(parts);
     }
     if dialect == Dialect::Cmd {
         let commands = parts.iter().flat_map(|part| {
-            part.text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
+            part.text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(cmd_variables)
         });
         // No space before &&: cmd's echo would print it.
         return commands.collect::<Vec<_>>().join("&& ");
@@ -246,6 +250,36 @@ pub fn shell_command(parts: &[Part], dialect: Dialect) -> String {
         return assemble(parts);
     };
     one.text.clone()
+}
+
+/// A line with sh's `$NAME` and `${NAME}` as `%NAME%`; inside single quotes, as sh, it stays.
+fn cmd_variables(line: &str) -> String {
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(line.len());
+    let mut quoted = false;
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        if c == '\'' {
+            quoted = !quoted;
+        }
+        if c != '$' || quoted {
+            out.push(c);
+            continue;
+        }
+        let braced = rest.strip_prefix('{');
+        let after = braced.unwrap_or(rest);
+        let name: String = after.chars().take_while(|c| is_name(*c)).collect();
+        let starts_well = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+        let closed = braced.is_none() || after[name.len()..].starts_with('}');
+        if !starts_well || !closed {
+            out.push(c);
+            continue;
+        }
+        out.push_str(&format!("%{name}%"));
+        rest = &after[name.len() + usize::from(braced.is_some())..];
+    }
+    out
 }
 
 fn assemble(parts: &[Part]) -> String {
@@ -441,6 +475,11 @@ mod tests {
         assert_eq!(shell_command(&one, Dialect::Sh), "# x\nls\n");
         let two = [part("b.sh", "cd x\n"), part("a.sh", "# x\nnpm i\n\nnpm run dev\n")];
         assert_eq!(shell_command(&two, Dialect::Cmd), "cd x&& npm i&& npm run dev");
+        let vars = [part("v.sh", "echo $PORT ${HOST}:$1 $$ '$KEEP' ${BROKEN $_X\n")];
+        assert_eq!(
+            shell_command(&vars, Dialect::Cmd),
+            "echo %PORT% %HOST%:$1 $$ '$KEEP' ${BROKEN %_X%"
+        );
     }
 
     #[cfg(unix)]

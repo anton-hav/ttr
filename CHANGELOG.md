@@ -8,6 +8,9 @@
   `$` and `$env:`. The `powershell` setting picks the program.
 - The cursor no longer flickers: frames write only what changed, and the cursor is left alone
   unless it moves. An idle ttr writes nothing to the terminal.
+- **Windows**: `.sh` scripts run in Git for Windows' `sh` when Git is installed, so variables,
+  `if`, `for` and includes work as on Linux. Without Git they still go to `cmd`, and `$NAME` /
+  `${NAME}` become `%NAME%`.
 
 ## v0.1.0
 

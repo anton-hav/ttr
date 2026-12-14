@@ -1542,11 +1542,8 @@ impl App {
         let (shell, dialect) = match scripts::Shell::of(item_script) {
             scripts::Shell::Sh => {
                 let shell = self.settings.shell();
-                let cmd = shell.first().is_some_and(|program| {
-                    let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_lowercase();
-                    name == "cmd" || name == "cmd.exe"
-                });
-                (shell, if cmd { Dialect::Cmd } else { Dialect::Sh })
+                let dialect = if ttr_core::is_cmd(&shell) { Dialect::Cmd } else { Dialect::Sh };
+                (shell, dialect)
             }
             scripts::Shell::PowerShell => {
                 let mut shell = self.settings.powershell();
