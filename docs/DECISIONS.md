@@ -40,6 +40,11 @@ otherwise undo by accident. What is planned is in the GitHub issues.
 - Includes share the shell (what they set flows to the rest of the script) rather than running as
   separate processes; their status comes from marker lines (`\x1e ttr start N` / `end N code`)
   printed around each part. A failing include stops the run.
+- A collection's `package` lists scripts of the `package.json` in its directory that are its
+  tasks too. They are chosen, not all taken: a package.json has build steps and hooks nobody runs
+  by hand. They aren't items (no script file, not saved as items), come after the items, follow
+  the file on each re-read, and run with the collection's directory and variables; the package
+  manager comes from the lock file next to it.
 - Collections and items are ordered by hand (`J` / `K`), scripts by name.
 - Everything is in one data directory (as in tbd): `TTR_DIR` > the chosen one (`location.toml`)
   > the default; older layouts are brought over on start.

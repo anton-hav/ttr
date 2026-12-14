@@ -877,3 +877,85 @@ fn duplicates_tasks_collections_and_scripts() {
     app.files.select("lib");
     assert!(!app.available("duplicate"));
 }
+
+#[test]
+fn package_json_scripts_chosen_for_a_collection_are_its_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let web = dir.path().join("web");
+    std::fs::create_dir_all(&web).unwrap();
+    let package = |scripts: &str| {
+        std::fs::write(web.join("package.json"), format!(r#"{{"scripts": {{{scripts}}}}}"#))
+            .unwrap();
+    };
+    package(r#""dev": "echo dev", "build": "echo build", "test": "echo test""#);
+    let (mut app, _rx) = app(dir.path());
+    app.on_form_saved(values(&["web", "web", "dev, build"]), env(""), &FormFor::NewCollection)
+        .unwrap();
+    item(&mut app, "web", "lint", "", "", "");
+    // Items first, then the scripts in the order chosen; not saved as items.
+    assert_eq!(app.model.task_names(), ["web/lint", "web/dev", "web/build"]);
+    let saved = Collections::load(&app.place.collections_file()).unwrap();
+    assert_eq!(saved.collections[0].items.len(), 1);
+    assert_eq!(saved.collections[0].package, ["dev", "build"]);
+    let dev = task(&app, "web/dev");
+    assert_eq!(dev.text, "npm run dev\n");
+    assert!(!dev.missing);
+    // pnpm's lock file makes it pnpm's; a script gone from the file is missing.
+    std::fs::write(web.join("pnpm-lock.yaml"), "").unwrap();
+    package(r#""dev": "echo dev""#);
+    app.rescan();
+    assert_eq!(task(&app, "web/dev").text, "pnpm run dev\n");
+    assert!(task(&app, "web/build").missing);
+    // Not renamed, moved or given variables; deleting one unchooses it.
+    app.focus = Pane::Tasks;
+    app.select(&Key::Task("web".into(), "dev".into()));
+    assert!(!app.available("rename"));
+    assert!(!app.available("vars"));
+    press(&mut app, KeyCode::Char('K'));
+    assert_eq!(app.model.task_names(), ["web/lint", "web/dev", "web/build"]);
+    // e opens the collection's form, at the package.json field.
+    press(&mut app, KeyCode::Char('e'));
+    assert!(matches!(app.mode, Mode::Form(_, FormFor::Collection(_))));
+    app.mode = Mode::Normal;
+    app.select(&Key::Task("web".into(), "build".into()));
+    press(&mut app, KeyCode::Char('D'));
+    press(&mut app, KeyCode::Char('y'));
+    assert_eq!(app.model.task_names(), ["web/lint", "web/dev"]);
+    let saved = Collections::load(&app.place.collections_file()).unwrap();
+    assert_eq!(saved.collections[0].package, ["dev"]);
+    // Not copied; a copy of the collection chooses the same.
+    app.select(&Key::Task("web".into(), "dev".into()));
+    assert!(!app.available("duplicate"));
+    app.select(&Key::Collection("web".into()));
+    command(&mut app, "duplicate");
+    assert_eq!(app.model.collections[1].tasks.len(), 2);
+    assert_eq!(app.model.collections[1].tasks[1].package.as_deref(), Some("dev"));
+    app.select(&Key::Collection("web".into()));
+    // A script named as an item is told apart.
+    item(&mut app, "web", "dev.sh", "", "", "");
+    let names = app.model.task_names();
+    assert!(names.contains(&"web/dev (package.json)".to_owned()), "{names:?}");
+}
+
+#[test]
+fn a_package_json_script_runs_in_the_collections_folder() {
+    let npm = std::process::Command::new(if cfg!(windows) { "npm.cmd" } else { "npm" })
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !npm {
+        eprintln!("no npm here: skipped");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let web = dir.path().join("web");
+    std::fs::create_dir_all(&web).unwrap();
+    std::fs::write(web.join("package.json"), r#"{"scripts": {"hello": "echo hello from npm"}}"#)
+        .unwrap();
+    let (mut app, rx) = app(dir.path());
+    app.on_form_saved(values(&["web", "web", "hello"]), env(""), &FormFor::NewCollection).unwrap();
+    run(&mut app, &rx, "web/hello");
+    let task = task(&app, "web/hello");
+    assert!(matches!(task.status, Status::Done { .. }), "{:?}", lines(task));
+    assert!(lines(task).iter().any(|l| l == "hello from npm"), "{:?}", lines(task));
+}

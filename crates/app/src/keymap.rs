@@ -276,6 +276,7 @@ pub const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("J K", "Move it down, up"),
             ("x", "Clear the output"),
             ("○ ⠋ ✓ ✗ ■", "Not run, running, done, failed, stopped"),
+            ("n", "Marks a script of package.json: e on the collection chooses them"),
         ],
     ),
     (

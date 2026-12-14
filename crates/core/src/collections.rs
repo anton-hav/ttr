@@ -46,6 +46,9 @@ pub struct CollectionDef {
     /// Over the script's `# env:` variables.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
+    /// The scripts of the `package.json` in its folder that are tasks of it too, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub package: Vec<String>,
     #[serde(default, rename = "item", skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<ItemDef>,
 }
@@ -148,6 +151,7 @@ mod tests {
                 name: "web".into(),
                 dir: "~/proj".into(),
                 env: env(&[("NODE_ENV", "development")]),
+                package: vec!["lint".into()],
                 items: vec![
                     ItemDef { script: "web/dev.sh".into(), ..ItemDef::default() },
                     ItemDef {

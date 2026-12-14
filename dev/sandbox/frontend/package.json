@@ -1,0 +1,10 @@
+{
+  "name": "ttr-sandbox-frontend",
+  "private": true,
+  "scripts": {
+    "hello": "echo hello from package.json",
+    "count": "node -e \"let i = 0; const t = setInterval(() => { console.log('tick ' + ++i); if (i === 5) clearInterval(t); }, 500)\"",
+    "fails": "node -e \"console.error('package script failed'); process.exit(4)\"",
+    "prehello": "echo the prehello hook runs first"
+  }
+}

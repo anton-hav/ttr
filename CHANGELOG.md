@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **package.json scripts as tasks**: the Package field of a collection's form lists the scripts
+  of the `package.json` in its directory; the chosen ones are tasks of the collection, run with
+  npm, pnpm, yarn or bun as the lock file says, and follow the file as it changes.
 - **PowerShell scripts**: `.ps1` scripts run in PowerShell (`pwsh`, or Windows PowerShell), with
   `# include:`, `# dir:` and `# env:` as in `.sh` ones and a status for each included part. The
   editor completes PowerShell's commands, a command's parameters after `-`, and variables after

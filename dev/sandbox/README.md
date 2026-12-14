@@ -38,6 +38,7 @@ the `.ps1` ones need PowerShell (`pwsh`).
 | edge cases | missing folder | the script's own `# dir:` doesn't exist: ✗ can't start |
 | edge cases | stubborn | ignores SIGTERM: killed after `stop_timeout_secs`, or by a second `s` |
 | edge cases | unknown command | ✗ exit 127 from the shell |
+| package.json | hello, count, fails | scripts of `frontend/package.json` chosen as tasks (`e` on the collection, Package): run with `npm run`, the hook first; `fails` exits 4 |
 | powershell | hello | a `.ps1` script, if PowerShell is installed: includes `powershell/setup`, its variable and function |
 | powershell | fails | ✗ exit 3 from the last program it ran |
 
