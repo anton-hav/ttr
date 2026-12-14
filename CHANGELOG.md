@@ -2,66 +2,73 @@
 
 ## v0.1.0
 
-### New
+Released 2026-12-14. The first release: Linux (x86_64) and Windows (x86_64).
 
-- **Scripts and collections, apart**: scripts are `.sh` files in the data directory's `scripts/`
-  folder, shown in the **Files** window (new, rename, delete, open, add to a collection). Collections
-  are kept in `collections.toml`; each item is a script with a name, and one script may be in many
-  collections. The files are read again every 2 seconds, so changes made outside show up.
-- **Parameters on three levels**: the script's `# dir:` / `# env:`, the collection's, the item's,
-  each over the one before. An empty directory is inherited, a relative one is against the level
-  before; variables add up and override by name. Forms (`e`) set them, with folder completion.
-- **Variables window**: `v`, `Space v` or `:vars` on a collection or task, and `Enter` on the Env
-  field of a form: one row per variable, with the inherited ones in gray, where each comes from and
-  what it overrides. `a` adds, `Enter` changes (an inherited one is overridden here), `D` deletes,
-  `/` filters; pasting `NAME=value` lines adds them all, as from a `.env` file.
+ttr keeps console commands (`npm run dev`, `cargo watch`, `docker compose up`, …) as scripts,
+groups them into collections, runs them side by side and shows their output and status in one
+terminal window. Its keys follow vim and tbd: leader `Space` with a popup of what follows, `:`
+command line with completion, `?` for every key, `F1` for help.
+
+### Scripts and collections
+
+- **Scripts** are `.sh` files in the data directory's `scripts/` folder, in folders of your choice,
+  shown in the **Files** window: make, rename, delete, open, add to a collection. The whole file goes
+  to the shell, so a script can have many lines, variables, `if` and `for`.
+- **Collections** list the scripts to run together, kept in `collections.toml`. One script can be in
+  many collections. Items and collections are ordered by hand (`J` / `K`).
+- Files changed outside of ttr show up within two seconds.
+
+### Where and how a task runs
+
+- **Three levels of parameters**: the script's `# dir:` / `# env:` lines, the collection's, the
+  item's, each over the one before. An empty directory is inherited and a relative one is against
+  the level before; with none anywhere, a task runs in the folder ttr was started in, so one
+  collection serves any checkout.
+- **Variables window** (`v`): one row per variable, the inherited ones too, with where each comes
+  from and what it overrides. Paste a `.env` block to add many at once.
 - **Includes**: `# include: common/setup` runs another script first, in the same shell, so what it
-  sets is there for the rest. Each part has its own status (a line above the output) and heading;
-  a failing part stops the run. The editor lists the scripts as you type the path. Renaming a
-  script or folder rewrites the `# include:` lines that name it.
-- **Task editor**: tbd's vim editor, above the output. Saved a second after the typing stops, on
-  `Ctrl+s` / `:write` and before a run; `Space r` saves and runs.
-- **Data directory**, as in tbd: asked for on the first start; `:datadir` and `ttr --data-dir`
-  say where it is and, with a path, move the files there; `TTR_DIR` overrides it.
-- **Where a task runs**: an empty directory is the folder ttr was started in, a relative one is
-  against it, `~` is the home folder. The new task form completes folder names with Tab and refuses
-  one that doesn't exist.
-- **Parallel runs** with the output of each task in the app, colors included (`FORCE_COLOR` is set
-  for tools that drop them in a pipe), `\r` progress lines shown in their last state.
-- **Status marks**: ○ not run, a spinner while running, ✓ done, ✗ failed with the exit code,
-  ■ stopped; the time of the run; a collection counts its running and failed tasks.
-- **Stop** ends the whole process group (SIGTERM, then SIGKILL after `stop_timeout_secs`); on
-  Windows the process tree. Restart, stop all, quit stops everything after asking.
-- **Output window**: follows the end, scrolls, wraps, searches (`/`, `n`, `N`), zooms.
-- **Completion in the line**, as fish does it: the rest of the best guess shows dimmed after the
-  cursor; `Tab` or `→` takes it, `Ctrl+n` / `Ctrl+p` go through the others. In the editor it reads
-  the shell line: commands of `PATH`, builtins and the script's functions where a command goes,
-  variables after `$`, `npm run` / `yarn` / `pnpm` / `bun run` scripts from `package.json`, `make`
-  targets, subcommands of `npm`, `cargo`, `git`, `docker`, and paths; `# include:` scripts and
-  `# dir:` folders. The Script and Directory fields of the forms complete the same way.
-- **Cursor and selection in the output**: `h j k l w b 0 ^ $ g G`, `v` / `V` / `Ctrl+v` select
-  chars, lines or a block, `Ctrl+a` all; `y` copies the selection (or the line), `Y` the whole
-  output, as plain text; the mouse clicks and drags. Wrapping moved to `Space o w` / `:wrap`.
-- **The leader shows what works here**: a key with nothing to act on, such as `Space r` on a script
-  in no collection, is left out of the popup and does nothing; groups with nothing left go too, and
-  the command line's list leaves the same commands out. In the editor, `e` and `v` are the tab
-  task's parameters and variables.
-- **Window sizes**, as in tbd: `Ctrl+w + - > < _ | =` with a count (`Ctrl+w 5 >`), `:resize`,
-  `:vertical resize`, `:equal`, and the mouse drags the borders between windows. Kept in
-  `layout.toml` in the data directory.
-- **Completion popup**, as in tbd: a list next to the cursor, each item with what it is (an npm
-  script's command, a variable's value and where it comes from, a make recipe); `Ctrl+n` / `Ctrl+p`
-  choose, `Tab` / `Enter` take, and the chosen one shows dimmed in the line.
-- **Editor tabs**, in the editor's title: `Enter` on a task opens its script in a tab of that task,
-  with the task's output under it and `Space r` running it; one script in two collections has two
-  tabs with their own outputs and one text. Editing a script another task runs asks first (y/n). `gf` on an `# include:` line opens
-  that script in a tab (`:goto`, `Space s g`); `gt` / `gT`, `:bn` / `:bp`, `Space s n` / `s p` go
-  between tabs, `:close` closes one. A path in an include line may be followed by a comment.
-- **Undo**: `Ctrl+z` / `Ctrl+y` in the editor, also in insert mode (besides vim's `u` / `Ctrl+r`);
-  `:revert` or `Space s u` goes back to the script as it was opened. Works after the autosave too.
-- **Select and save**, as in tbd: `Space s v` (`:block`) selects the block of lines under the
-  editor's cursor; `Space s s` (`:saveas path`, `:saveas!`) saves the selection or the block as a
-  new script.
-- **Keys**: `Enter` on a task opens its script, `e` edits the parameters of a task or collection,
-  `r` runs, `s` / `Space x` stops; leader `Space` with a popup of what follows, `:` command line with completion of
-  commands, tasks and collections, `?` keymap, `F1` help.
+  sets is there for the rest. Each part has its own status and heading in the output; a failing part
+  stops the run. Renaming a script rewrites the includes that name it.
+
+### Running
+
+- Any number of tasks run at once, each with its output kept in ttr, colors included.
+- Marks for each task: ○ not run, a spinner while running, ✓ done, ✗ failed with the exit code,
+  ■ stopped, with the run's time; a collection counts its running and failed tasks.
+- `r` runs a task or a whole collection, `s` stops, `R` restarts. A stop reaches everything the task
+  started: the process group gets SIGTERM, then SIGKILL; on Windows the process tree ends.
+- Quitting with tasks running asks first and stops them.
+
+### The output window
+
+- Follows the end while the task writes; a vim cursor (`h j k l w b 0 $ g G`) scrolls it.
+- `v` / `V` / `Ctrl+v` select chars, lines or a block, `Ctrl+a` all; `y` copies to the clipboard,
+  `Y` the whole output. The mouse puts the cursor and selects.
+- `/` searches, `n` / `N` go through the matches; `Space o w` wraps long lines; `z` zooms.
+
+### The editor
+
+- Scripts open above their task's output (`Enter` on a task) in a vim-like editor, saved a second
+  after the typing stops; `Space r` saves and runs.
+- Tabs per task: a script in two collections has two tabs, each with its own output, and one text.
+  Editing a script another task runs asks first.
+- Completion in a popup at the cursor, with what each item is: commands of `PATH` and the script's
+  functions, variables after `$` with their values, `npm run` / `yarn` / `pnpm` / `bun run` scripts
+  from `package.json`, `make` targets, subcommands of `npm`, `cargo`, `git`, `docker`, paths,
+  scripts after `# include:`.
+- `gf` opens an included script, `gt` / `gT` go between tabs, `Ctrl+z` / `Ctrl+y` undo and redo,
+  `:revert` goes back to the script as opened, `Space s v` / `Space s s` select a block and save it
+  as a new script.
+
+### Windows and files
+
+- Window sizes change with `Ctrl+w` (`+ - > < _ | =`, with a count), `:resize`, or by dragging the
+  borders with the mouse, and are kept between runs.
+- The leader's popup and the command list show only what has something to act on where you are.
+- Everything lives in one data directory, asked for on the first start; `:datadir` or
+  `ttr --data-dir` show and move it, `TTR_DIR` overrides it.
+
+### Try it
+
+The sources have harmless sample scripts and collections: `dev/sandbox/sandbox.sh` builds ttr and
+starts it on them, apart from your own data directory.
