@@ -9,7 +9,9 @@ otherwise undo by accident. What is planned is in the GitHub issues.
   `CLICOLOR_FORCE`. Programs that need a real terminal (full-screen, interactive prompts) are not
   the target; stdin is `/dev/null`.
 - A task runs in its own process group (Unix), so a stop reaches what it started: SIGTERM, then
-  SIGKILL after `stop_timeout_secs`. On Windows the process tree is ended with `taskkill /T /F`.
+  SIGKILL after `stop_timeout_secs`. On Windows a task runs in a job object of its own, which is
+  ended as a whole: `taskkill /T` goes by parents, and a parent may be gone (Git's sh, as a
+  `shell`, leaves none behind when it execs), so what it started went on. `taskkill /T /F` is left for a process that couldn't get a job.
 - Output is cleared on each run; only the last run is kept, up to `max_lines`. A `\r` rewrites the
   line, as a progress bar expects.
 - Runtime state (status, output) is not persisted; reading the files again keeps the runs of tasks
@@ -18,10 +20,11 @@ otherwise undo by accident. What is planned is in the GitHub issues.
 ## Scripts and collections
 
 - A script is the file itself (`.sh`, run as `sh -c <file text>`), not a description of it: what
-  you edit is what runs. On Windows it goes to Git for Windows' `sh.exe` when Git is installed
-  (found on `PATH`, next to `git.exe`, or in Program Files; never WSL's `bash.exe`, which lives
-  apart from Windows' folders), so `.sh` scripts mean the same everywhere. Without it, `cmd /C`:
-  the command lines are joined with `&&` and `$NAME` / `${NAME}` become `%NAME%`.
+  you edit is what runs. On Windows it goes to `cmd /C`: the command lines are joined with `&&`,
+  variables are `%NAME%`, and `$NAME` / `${NAME}` become `%NAME%` too. Git for Windows' `sh.exe`
+  was the default in 0.2.0, found by itself; it went back to `cmd`, as Windows scripts are written
+  for Windows, and cmd is always there and behaves as Windows does. Git's sh is a `shell` setting
+  away.
 - The extension says what runs a script: `.sh` goes to `sh` (or `cmd`, or the `shell` setting),
   `.ps1` to PowerShell, given as `-EncodedCommand` so nothing needs quoting. A path typed without
   an extension is the `.sh` script's; an include without one is a script of the including one's
