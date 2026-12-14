@@ -1,22 +1,54 @@
 # Changelog
 
-## Unreleased
+## v0.2.0
 
-- **package.json scripts as tasks**: the Package field of a collection's form lists the scripts
-  of the `package.json` in its directory; the chosen ones are tasks of the collection, run with
-  npm, pnpm, yarn or bun as the lock file says, and follow the file as it changes.
-- **PowerShell scripts**: `.ps1` scripts run in PowerShell (`pwsh`, or Windows PowerShell), with
-  `# include:`, `# dir:` and `# env:` as in `.sh` ones and a status for each included part. The
-  editor completes PowerShell's commands, a command's parameters after `-`, and variables after
-  `$` and `$env:`. The `powershell` setting picks the program.
-- The cursor no longer flickers: frames write only what changed, and the cursor is left alone
-  unless it moves. An idle ttr writes nothing to the terminal.
-- **Windows**: `.sh` scripts run in Git for Windows' `sh` when Git is installed, so variables,
-  `if`, `for` and includes work as on Linux. Without Git they still go to `cmd`, and `$NAME` /
-  `${NAME}` become `%NAME%`.
-- **Duplicate**: `y` (or `:duplicate`) copies the task under the cursor into its collection, right
-  after it (`dev 2`), with its script, folder and variables; on a collection, the collection with
-  its tasks. In Files, `y` copies a script under a name you give.
+Released 2026-12-14. PowerShell scripts, `package.json` scripts as tasks, duplicating, and a
+Windows that runs `.sh` scripts as Linux does.
+
+### PowerShell scripts
+
+- `.ps1` scripts sit next to `.sh` ones in the scripts folder and run in PowerShell: `pwsh`, or
+  Windows PowerShell where `pwsh` isn't installed, on Linux too. `:new win/build.ps1` makes one.
+- `# include:`, `# dir:` and `# env:` work as in `.sh` scripts. Each included part has its own
+  status, and what it sets stays for the rest. A part fails if it throws or if the last program it
+  ran exited with an error. A `.ps1` script includes `.ps1` scripts only.
+- The editor completes PowerShell, case aside: cmdlets, functions and aliases where a command
+  goes, a command's parameters after `-`, the script's variables after `$` and the environment's
+  after `$env:`. ttr asks PowerShell for them in the background. Until it answers, or without
+  PowerShell, it knows the common ones.
+- The `powershell` setting in `config.toml` picks the program.
+
+### package.json scripts as tasks
+
+- A collection's form (`e`) has a **Package** field: `Enter` lists the scripts of the
+  `package.json` in the collection's directory, `Space` chooses, `Enter` takes.
+- The chosen scripts are tasks of the collection, marked `n`, after its items. They run as
+  `npm run <name>`, or with pnpm, yarn or bun if that tool's lock file is there, in the
+  collection's directory with its variables.
+- They follow the file: a script removed from it shows *not in package.json*. `D` unchooses one,
+  and `e` on one opens the collection's form.
+
+### Duplicate
+
+- `y` or `:duplicate` copies the task under the cursor right after it, as `dev 2`, with its script,
+  directory and variables. On a collection, `y` copies the collection with all its tasks.
+- In Files, `y` copies a script under a name you give, in the same folder.
+
+### Windows
+
+- `.sh` scripts run in Git for Windows' `sh` when Git is installed, so variables, `if`, `for` and
+  includes work as on Linux. ttr finds it on `PATH`, next to `git.exe` or in Program Files.
+- Without Git they still go to `cmd`, and `$NAME` / `${NAME}` become `%NAME%`.
+
+### Fixed
+
+- The cursor no longer flickers: frames write only what changed, and the cursor is moved only when
+  it has to be. An idle ttr writes nothing to the terminal.
+
+### Try it
+
+`dev/sandbox/sandbox.sh` has new samples: the `powershell` collection (needs `pwsh`) and the
+`package.json` collection (needs Node.js).
 
 ## v0.1.0
 
