@@ -327,3 +327,47 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+mod diagnose {
+    use super::*;
+
+    fn tree() -> String {
+        let out = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'sh|sleep|bash|ttr' } | Format-Table ProcessId,ParentProcessId,Name,ExecutablePath -AutoSize | Out-String -Width 300",
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[test]
+    fn what_taskkill_does() {
+        let shell = crate::Settings::default().shell();
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = Command::new(&shell[0]);
+        command.args(&shell[1..]).arg("echo started; sleep 30").current_dir(dir.path());
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        own_group(&mut command);
+        let mut child = command.spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let before = tree();
+        let out = Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .output()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let after = tree();
+        let status = child.try_wait();
+        panic!(
+            "shell {shell:?} pid {}\nBEFORE\n{before}\nTASKKILL {}\n{}\n{}\nAFTER\n{after}\nSTATUS {status:?}",
+            child.id(),
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
+}
