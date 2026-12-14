@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Windows: `s` stops a `.sh` task again. What Git's sh started went on running, and the task with
+  it; now everything a task started ends with it.
+
 ## v0.2.0
 
 Released 2026-12-14. PowerShell scripts, `package.json` scripts as tasks, duplicating, and a
