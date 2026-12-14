@@ -56,6 +56,16 @@ fn lines(task: &Task) -> Vec<String> {
         .collect()
 }
 
+/// A variable in a script, as the platform's shell reads it.
+fn var(name: &str) -> String {
+    if cfg!(windows) { format!("%{name}%") } else { format!("${name}") }
+}
+
+/// The command that prints the current folder.
+fn pwd() -> &'static str {
+    if cfg!(windows) { "cd" } else { "pwd" }
+}
+
 fn scripts_of_tabs(app: &App) -> Vec<String> {
     app.tabs.iter().map(|t| t.script.clone()).collect()
 }
@@ -119,7 +129,9 @@ fn the_item_overrides_the_collection_which_overrides_the_script() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("proj/web")).unwrap();
     let (mut app, rx) = app(dir.path());
-    app.scripts.write("show.sh", "# env: A=s\n# env: Z=s\necho \"$A $B $Z\"\npwd\n").unwrap();
+    let text =
+        format!("# env: A=s\n# env: Z=s\necho {} {} {}\n{}\n", var("A"), var("B"), var("Z"), pwd());
+    app.scripts.write("show.sh", &text).unwrap();
     collection(&mut app, "c", "proj", "A=c; B=c");
     item(&mut app, "c", "show", "", "web", "B=i");
     item(&mut app, "c", "show", "plain", "", "");
@@ -242,7 +254,8 @@ fn renaming_a_script_rewrites_the_includes_of_others() {
 fn variables_are_edited_in_their_own_window_and_saved() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, rx) = app(dir.path());
-    app.scripts.write("show.sh", "# env: A=script\necho \"$A $B $C\"\n").unwrap();
+    let text = format!("# env: A=script\necho {} {} {}\n", var("A"), var("B"), var("C"));
+    app.scripts.write("show.sh", &text).unwrap();
     collection(&mut app, "c", "", "B=collection");
     item(&mut app, "c", "show", "", "", "");
     press(&mut app, KeyCode::Char('v'));
@@ -341,7 +354,9 @@ fn the_editor_completes_commands_in_the_line() {
     press(&mut app, KeyCode::Tab);
     press(&mut app, KeyCode::Esc);
     ctrl(&mut app, 's');
-    assert_eq!(app.scripts.read("main.sh").unwrap(), "npm run dev $HOME");
+    // The first variable starting with HO: HOME on Unix, HOMEDRIVE on Windows.
+    let text = app.scripts.read("main.sh").unwrap();
+    assert!(text.starts_with("npm run dev $HOME"), "{text}");
 }
 
 #[test]
@@ -499,7 +514,7 @@ fn quits_at_once_with_nothing_running() {
 fn one_script_in_two_collections_keeps_two_outputs() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, rx) = app(dir.path());
-    app.scripts.write("show.sh", "echo \"$WHO\"\n").unwrap();
+    app.scripts.write("show.sh", &format!("echo {}\n", var("WHO"))).unwrap();
     collection(&mut app, "a", "", "WHO=first");
     collection(&mut app, "b", "", "WHO=second");
     item(&mut app, "a", "show", "", "", "");
@@ -514,7 +529,7 @@ fn one_script_in_two_collections_keeps_two_outputs() {
 fn a_tab_per_task_with_its_own_output_and_one_text() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, rx) = app(dir.path());
-    app.scripts.write("show.sh", "echo \"$WHO\"\n").unwrap();
+    app.scripts.write("show.sh", &format!("echo {}\n", var("WHO"))).unwrap();
     collection(&mut app, "a", "", "WHO=first");
     collection(&mut app, "b", "", "WHO=second");
     item(&mut app, "a", "show", "", "", "");
@@ -537,7 +552,8 @@ fn a_tab_per_task_with_its_own_output_and_one_text() {
     typed(&mut app, "A # edited");
     press(&mut app, KeyCode::Esc);
     typed(&mut app, "gt");
-    assert_eq!(app.editing.as_ref().unwrap().editor.text(), "echo \"$WHO\" # edited\n");
+    let edited = format!("echo {} # edited\n", var("WHO"));
+    assert_eq!(app.editing.as_ref().unwrap().editor.text(), edited);
     // Enter on the same task again brings its tab back rather than a new one.
     ctrl(&mut app, 'h');
     app.select(&Key::Task("a".into(), "show".into()));
@@ -753,7 +769,7 @@ fn with_output(dir: &Path, text: &str) -> App {
 #[test]
 fn the_output_has_a_cursor_and_copies_what_is_selected() {
     let dir = tempfile::tempdir().unwrap();
-    let mut app = with_output(dir.path(), "echo 'alpha beta'\necho gamma\necho delta\n");
+    let mut app = with_output(dir.path(), "echo alpha beta\necho gamma\necho delta\n");
     // Lines: the command, alpha beta, gamma, delta, the exit note; the cursor starts at the end.
     let at = |app: &App| task(app, "c/say").cursor;
     typed(&mut app, "gj");
@@ -793,7 +809,7 @@ fn the_output_has_a_cursor_and_copies_what_is_selected() {
 #[test]
 fn the_search_puts_the_cursor_on_the_match() {
     let dir = tempfile::tempdir().unwrap();
-    let mut app = with_output(dir.path(), "echo one\necho 'two Needle'\necho three\n");
+    let mut app = with_output(dir.path(), "echo one\necho two Needle\necho three\n");
     command(&mut app, "search needle");
     assert_eq!(task(&app, "c/say").cursor, Some((2, 4)));
 }

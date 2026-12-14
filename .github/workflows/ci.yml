@@ -8,6 +8,8 @@ on:
 jobs:
   check:
     strategy:
+      # Both systems report, as both are required for main.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
