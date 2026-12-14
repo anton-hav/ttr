@@ -11,6 +11,9 @@
 - **Windows**: `.sh` scripts run in Git for Windows' `sh` when Git is installed, so variables,
   `if`, `for` and includes work as on Linux. Without Git they still go to `cmd`, and `$NAME` /
   `${NAME}` become `%NAME%`.
+- **Duplicate**: `y` (or `:duplicate`) copies the task under the cursor into its collection, right
+  after it (`dev 2`), with its script, folder and variables; on a collection, the collection with
+  its tasks. In Files, `y` copies a script under a name you give.
 
 ## v0.1.0
 

@@ -831,3 +831,49 @@ fn the_mouse_puts_the_cursor_and_selects() {
     typed(&mut app, "y");
     assert_eq!(app.copied.as_deref(), Some("irst\nsec"));
 }
+
+#[test]
+fn duplicates_tasks_collections_and_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _rx) = app(dir.path());
+    collection(&mut app, "web", "proj", "A=1");
+    item(&mut app, "web", "dev", "", "front", "PORT=1");
+    item(&mut app, "web", "build", "", "", "");
+    app.focus = Pane::Tasks;
+    app.select(&Key::Task("web".into(), "dev".into()));
+    press(&mut app, KeyCode::Char('y'));
+    press(&mut app, KeyCode::Char('y'));
+    // A copy goes right after what is copied, and is selected: the second y copies it.
+    assert_eq!(app.model.task_names(), ["web/dev", "web/dev 2", "web/dev 3", "web/build"]);
+    assert_eq!(app.selected_key(), Some(Key::Task("web".into(), "dev 3".into())));
+    let copy = &task(&app, "web/dev 2").def;
+    assert_eq!((copy.script.as_str(), copy.dir.as_str()), ("dev.sh", "front"));
+    assert_eq!(copy.env["PORT"], "1");
+    // Saved.
+    let saved = Collections::load(&app.place.collections_file()).unwrap();
+    assert_eq!(saved.collections[0].items.len(), 4);
+    // A collection, with its tasks.
+    app.select(&Key::Collection("web".into()));
+    command(&mut app, "duplicate");
+    let names: Vec<&str> = app.model.collections.iter().map(|c| c.name()).collect();
+    assert_eq!(names, ["web", "web 2"]);
+    assert_eq!(app.model.collections[1].def.env["A"], "1");
+    assert_eq!(app.model.collections[1].tasks.len(), 4);
+    // A script: asks for a name, keeps the text and the extension.
+    app.scripts.write("lib/setup.sh", "export X=1\n").unwrap();
+    app.files.scan(&app.scripts);
+    app.files.select("lib/setup.sh");
+    app.focus = Pane::Files;
+    press(&mut app, KeyCode::Char('y'));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.scripts.read("lib/setup copy.sh").unwrap(), "export X=1\n");
+    assert_eq!(app.files.selected().unwrap().path, "lib/setup copy.sh");
+    // An existing name is refused.
+    app.files.select("lib/setup.sh");
+    press(&mut app, KeyCode::Char('y'));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.scripts.files().len(), 4, "{:?}", app.scripts.files());
+    // A folder isn't copied.
+    app.files.select("lib");
+    assert!(!app.available("duplicate"));
+}
