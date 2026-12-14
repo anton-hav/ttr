@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **PowerShell scripts**: `.ps1` scripts run in PowerShell (`pwsh`, or Windows PowerShell), with
+  `# include:`, `# dir:` and `# env:` as in `.sh` ones and a status for each included part. The
+  editor completes PowerShell's commands, a command's parameters after `-`, and variables after
+  `$` and `$env:`. The `powershell` setting picks the program.
+
 ## v0.1.0
 
 Released 2026-12-14. The first release: Linux (x86_64) and Windows (x86_64).

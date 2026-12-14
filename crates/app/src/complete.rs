@@ -1,11 +1,14 @@
 //! Completion of a script as it is typed, from what the line around the cursor is: a script
 //! after `# include:`, a folder after `# dir:`, a command where a command goes, a variable after
-//! `$`, and the arguments of tools it knows (`npm run`, `make`, `git`...) or a path.
+//! `$`, and the arguments of tools it knows (`npm run`, `make`, `git`...) or a path. A `.ps1`
+//! script gets PowerShell's: its commands, a command's parameters after `-`, `$env:` variables.
 
 use std::{collections::BTreeSet, path::Path};
 
-use ttr_core::{resolve_dir, taskfile};
+use ttr_core::{resolve_dir, scripts::Shell, taskfile};
 use ttr_ui::fuzzy_rank;
+
+use crate::powershell::{self, Catalog};
 
 /// Words that start a command after them, and words a command may come after.
 const KEYWORDS: &[&str] =
@@ -90,6 +93,10 @@ pub struct Sources<'a> {
     pub vars: &'a [(String, String)],
     /// The scripts it includes, by path, with their texts, for their functions and variables.
     pub included: &'a [(String, String)],
+    /// What runs the script.
+    pub shell: Shell,
+    /// What PowerShell has, for a `.ps1` script.
+    pub powershell: Option<&'a Catalog>,
 }
 
 impl Default for Sources<'_> {
@@ -101,6 +108,8 @@ impl Default for Sources<'_> {
             dir: Path::new("."),
             vars: &[],
             included: &[],
+            shell: Shell::Sh,
+            powershell: None,
         }
     }
 }
@@ -136,9 +145,15 @@ pub struct Found {
 
 impl Found {
     /// The text shown after the cursor for an item: the rest of it, or nothing if it doesn't go
-    /// on from what is typed.
+    /// on from what is typed. Case aside, as PowerShell's names go.
     pub fn ghost(&self, item: &Suggestion) -> String {
-        item.value.strip_prefix(self.typed.as_str()).unwrap_or_default().to_owned()
+        let typed = self.typed.as_str();
+        match item.value.get(..typed.len()) {
+            Some(start) if start.eq_ignore_ascii_case(typed) => {
+                item.value[typed.len()..].to_owned()
+            }
+            _ => String::new(),
+        }
     }
 }
 
@@ -147,9 +162,10 @@ pub fn complete(text: &str, cursor: usize, sources: &Sources) -> Option<Found> {
     let cursor = cursor.min(text.len());
     let line_start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
     let line = &text[line_start..cursor];
+    let ignore_case = sources.shell == Shell::PowerShell;
     let found = |offset: usize, items: Vec<Suggestion>, fuzzy: bool| {
         let typed = &line[offset..];
-        let items = ranked(typed, items, fuzzy);
+        let items = ranked_by(typed, items, fuzzy, ignore_case);
         let done = items.len() == 1 && items[0].value == typed;
         (!items.is_empty() && !done).then(|| Found {
             start: line_start + offset,
@@ -171,6 +187,12 @@ pub fn complete(text: &str, cursor: usize, sources: &Sources) -> Option<Found> {
         }
         let offset = line.len() - value.len();
         return found(offset, paths(value, sources.base, true), false);
+    }
+    if sources.shell == Shell::PowerShell {
+        let default = Catalog::default();
+        let catalog = sources.powershell.unwrap_or(&default);
+        let (offset, items) = powershell_items(text, line_start, line, catalog, sources)?;
+        return found(offset, items, false);
     }
     let word_start = line
         .rfind(|c: char| c.is_whitespace() || ";|&()<>`\"'".contains(c))
@@ -203,10 +225,15 @@ pub fn complete(text: &str, cursor: usize, sources: &Sources) -> Option<Found> {
         commands.extend(sources.commands.iter().map(|c| suggestion(c, "program", "›")));
         return found(word_start, commands, false);
     };
+    found(word_start, arguments(command, args, word, sources), false)
+}
+
+/// What could go in an argument of a program: what the tool takes there, or a path.
+fn arguments(command: &str, args: &[String], word: &str, sources: &Sources) -> Vec<Suggestion> {
     let args: Vec<&str> = args.iter().map(String::as_str).filter(|a| !a.starts_with('-')).collect();
     let words =
         |list: &[&str], of: &str| list.iter().map(|w| suggestion(*w, of, "›")).collect::<Vec<_>>();
-    let items = match (command.as_str(), args.as_slice()) {
+    match (command, args.as_slice()) {
         ("npm" | "pnpm" | "bun", ["run" | "run-script"]) => package_scripts(sources.dir),
         ("npm" | "pnpm", []) => words(NPM, command),
         ("yarn", []) => {
@@ -222,13 +249,193 @@ pub fn complete(text: &str, cursor: usize, sources: &Sources) -> Option<Found> {
         ("make", _) => make_targets(sources.dir),
         ("cd" | "pushd", _) => paths(word, sources.dir, true),
         _ => paths(word, sources.dir, false),
+    }
+}
+
+/// Where the word being completed starts in a line of PowerShell, and what could go there.
+fn powershell_items(
+    text: &str,
+    line_start: usize,
+    line: &str,
+    catalog: &Catalog,
+    sources: &Sources,
+) -> Option<(usize, Vec<Suggestion>)> {
+    let word_start = line
+        .rfind(|c: char| c.is_whitespace() || ";|&(){},=`\"'".contains(c))
+        .map_or(0, |i| i + line[i..].chars().next().map_or(1, char::len_utf8));
+    let word = &line[word_start..];
+    if let Some(dollar) = word.rfind('$') {
+        let after = &word[dollar + 1..];
+        if let Some(name) = after.get(..4).filter(|p| p.eq_ignore_ascii_case("env:")) {
+            let offset = word_start + dollar + 1 + name.len();
+            let mut items: Vec<Suggestion> = taskfile::parse(text)
+                .env
+                .into_iter()
+                .map(|(name, value)| suggestion(name, format!("{value} · this script"), "$"))
+                .collect();
+            items.extend(sources.vars.iter().map(|(name, detail)| suggestion(name, detail, "$")));
+            return Some((offset, items));
+        }
+        if after.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            let offset = word_start + dollar + 1;
+            let typed = line_start + offset..line_start + line.len();
+            return Some((offset, powershell_variables(text, typed, sources)));
+        }
+    }
+    let words = powershell_words(&line[..word_start]);
+    let Some((command, args)) = words.split_first() else {
+        if word.contains(['/', '\\']) {
+            return Some((word_start, paths(word, sources.dir, false)));
+        }
+        let mut items = powershell_functions(text, "this script");
+        for (path, included) in sources.included {
+            items.extend(powershell_functions(included, path));
+        }
+        items.extend(powershell::KEYWORDS.iter().map(|k| suggestion(*k, "PowerShell", "s")));
+        items.extend(catalog.commands().iter().map(|c| suggestion(&c.name, c.detail(), "ƒ")));
+        items.extend(sources.commands.iter().map(|c| suggestion(c, "program", "›")));
+        return Some((word_start, items));
     };
-    found(word_start, items, false)
+    if word.starts_with('-') {
+        let parameters = catalog.parameters(command)?;
+        let items = parameters
+            .iter()
+            .map(|p| suggestion(format!("-{p}"), format!("parameter of {command}"), "-"))
+            .collect();
+        return Some((word_start, items));
+    }
+    if catalog.find(command).is_some() {
+        let folders = catalog.find(command).is_some_and(|c| {
+            ["Set-Location", "Push-Location"].iter().any(|n| c.name.eq_ignore_ascii_case(n))
+        });
+        return Some((word_start, paths(word, sources.dir, folders)));
+    }
+    Some((word_start, arguments(command, args, word, sources)))
+}
+
+/// The words of the PowerShell command the cursor is in, before the word being typed: none
+/// where a command goes, as after `|`, `;`, `{`, `(`, `=` or a keyword such as `if`.
+fn powershell_words(before: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let flush = |word: &mut String, words: &mut Vec<String>| {
+        let taken = std::mem::take(word);
+        let keyword = powershell::KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(&taken));
+        let call = taken == "&" || taken == ".";
+        if !taken.is_empty() && !(words.is_empty() && (keyword || call)) {
+            words.push(taken);
+        }
+    };
+    for c in before.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => {
+                quote = None;
+                word.push(c);
+            }
+            (Some(_), c) => word.push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                word.push(c);
+            }
+            (None, c) if c.is_whitespace() => flush(&mut word, &mut words),
+            (None, ';' | '|' | '(' | ')' | '{' | '}' | '=') => {
+                flush(&mut word, &mut words);
+                words.clear();
+            }
+            (None, c) => word.push(c),
+        }
+    }
+    words
+}
+
+/// The variables of a PowerShell script and its includes, with their values where set, and
+/// those PowerShell has; the word being typed, at `typed`, doesn't count.
+fn powershell_variables(
+    text: &str,
+    typed: std::ops::Range<usize>,
+    sources: &Sources,
+) -> Vec<Suggestion> {
+    let own = format!("{}{}", &text[..typed.start], &text[typed.end..]);
+    let texts = std::iter::once(("this script", own.as_str()))
+        .chain(sources.included.iter().map(|(path, text)| (path.as_str(), text.as_str())));
+    let mut found = Vec::new();
+    for (from, text) in texts {
+        let mut rest = text;
+        while let Some(at) = rest.find('$') {
+            rest = &rest[at + 1..];
+            let name: String =
+                rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+            if name.is_empty() || name.eq_ignore_ascii_case("env") {
+                continue;
+            }
+            let after = rest[name.len()..].trim_start();
+            let detail = match after.strip_prefix('=').filter(|v| !v.starts_with('=')) {
+                Some(value) => format!("{} · {from}", value.lines().next().unwrap_or("").trim()),
+                None => format!("in {from}"),
+            };
+            found.push(suggestion(name, detail, "$"));
+        }
+    }
+    // Assignments first, so a name's value is what stays of it.
+    found.sort_by_key(|s| s.detail.starts_with("in "));
+    found.push(suggestion("env:", "environment variables", "$"));
+    for (name, what) in [
+        ("_", "the pipeline's current object"),
+        ("args", "the arguments"),
+        ("true", "PowerShell"),
+        ("false", "PowerShell"),
+        ("null", "PowerShell"),
+        ("LASTEXITCODE", "the last program's exit code"),
+        ("PWD", "the current folder"),
+        ("HOME", "the home folder"),
+        ("IsWindows", "PowerShell"),
+        ("IsLinux", "PowerShell"),
+        ("PSVersionTable", "PowerShell"),
+    ] {
+        found.push(suggestion(name, what, "$"));
+    }
+    found
+}
+
+/// The functions a PowerShell script defines: `function Name` and `filter Name`.
+fn powershell_functions(text: &str, from: &str) -> Vec<Suggestion> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim_start();
+            let keyword = ["function ", "filter "].iter().find_map(|k| {
+                line.get(..k.len()).filter(|p| p.eq_ignore_ascii_case(k)).map(|_| k.len())
+            })?;
+            let name: String = line[keyword..]
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || "_-:".contains(*c))
+                .collect();
+            (!name.is_empty()).then(|| suggestion(name, format!("function · {from}"), "ƒ"))
+        })
+        .collect()
 }
 
 /// Those starting with `typed` first, by value; then, with `fuzzy`, the others that match it.
 /// Of two of the same value, the first given stays.
 pub fn ranked(typed: &str, items: Vec<Suggestion>, fuzzy: bool) -> Vec<Suggestion> {
+    ranked_by(typed, items, fuzzy, false)
+}
+
+/// As [`ranked`], case aside with `ignore_case`.
+fn ranked_by(
+    typed: &str,
+    items: Vec<Suggestion>,
+    fuzzy: bool,
+    ignore_case: bool,
+) -> Vec<Suggestion> {
+    let starts = |value: &str| {
+        if ignore_case {
+            value.get(..typed.len()).is_some_and(|start| start.eq_ignore_ascii_case(typed))
+        } else {
+            value.starts_with(typed)
+        }
+    };
     let mut unique: Vec<Suggestion> = Vec::new();
     for item in items {
         if !unique.iter().any(|u| u.value == item.value) {
@@ -236,8 +443,7 @@ pub fn ranked(typed: &str, items: Vec<Suggestion>, fuzzy: bool) -> Vec<Suggestio
         }
     }
     unique.sort_by(|a, b| a.value.cmp(&b.value));
-    let mut found: Vec<Suggestion> =
-        unique.iter().filter(|i| i.value.starts_with(typed)).cloned().collect();
+    let mut found: Vec<Suggestion> = unique.iter().filter(|i| starts(&i.value)).cloned().collect();
     if fuzzy && !typed.is_empty() {
         let values: Vec<String> = unique.iter().map(|u| u.value.clone()).collect();
         for i in fuzzy_rank(typed, &values, true) {
@@ -564,5 +770,58 @@ mod tests {
     #[test]
     fn finds_programs_on_the_path() {
         assert!(!path_commands().is_empty());
+    }
+
+    fn powershell(text: &str) -> Vec<String> {
+        let catalog = Catalog::default();
+        let commands = ["npm".to_owned()];
+        let vars = [("API_URL".to_owned(), "x · environment".to_owned())];
+        let sources = Sources {
+            shell: Shell::PowerShell,
+            powershell: Some(&catalog),
+            commands: &commands,
+            vars: &vars,
+            ..Sources::default()
+        };
+        items(text, &sources)
+    }
+
+    #[test]
+    fn powershell_commands_case_aside() {
+        let found = powershell("get-chi");
+        assert_eq!(found, ["Get-ChildItem"]);
+        assert!(powershell("Get-ChildItem | wh").contains(&"where".to_owned()));
+        assert!(powershell("if ($x) { Set-Lo").contains(&"Set-Location".to_owned()));
+        assert!(powershell("$d = Get-D").contains(&"Get-Date".to_owned()));
+        assert!(powershell("& np").contains(&"npm".to_owned()));
+        let text = "function Start-Api { npm run dev }\nStart-";
+        assert!(powershell(text).contains(&"Start-Api".to_owned()));
+        let catalog = Catalog::default();
+        let sources =
+            Sources { shell: Shell::PowerShell, powershell: Some(&catalog), ..Sources::default() };
+        let found = complete("get-chi", 7, &sources).unwrap();
+        assert_eq!(found.ghost(&found.items[0]), "ldItem");
+    }
+
+    #[test]
+    fn powershell_parameters_and_variables() {
+        assert_eq!(powershell("Get-ChildItem -Rec"), ["-Recurse"]);
+        assert_eq!(powershell("gci . -rec"), ["-Recurse"]);
+        assert!(powershell("Remove-Item x -").contains(&"-Force".to_owned()));
+        // A program's options aren't known.
+        assert!(powershell("npm -").is_empty());
+        assert_eq!(powershell("$env:API"), ["API_URL"]);
+        assert_eq!(powershell("# env: PORT=3000\n$env:PO"), ["PORT"]);
+        let text = "$greeting = 'hi'\nforeach ($name in $names) { }\nWrite-Output $gr";
+        assert_eq!(powershell(text), ["greeting"]);
+        assert_eq!(powershell("foreach ($name in $names) { $na"), ["name", "names"]);
+        assert!(powershell("$LAST").contains(&"LASTEXITCODE".to_owned()));
+    }
+
+    #[test]
+    fn powershell_includes_are_powershell_scripts() {
+        let scripts = [("lib/setup.ps1".to_owned(), "".to_owned())];
+        let sources = Sources { shell: Shell::PowerShell, scripts: &scripts, ..Sources::default() };
+        assert_eq!(items("# include: lib", &sources), ["lib/setup.ps1"]);
     }
 }

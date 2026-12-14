@@ -1,4 +1,4 @@
-//! The scripts folder: `<data dir>/scripts`, `.sh` files in folders. Plain files, also fine to
+//! The scripts folder: `<data dir>/scripts`, `.sh` and `.ps1` files in folders. Plain files, also fine to
 //! edit and version outside of ttr, so the folder is read again each time it is shown. Paths are
 //! relative to the folder, with `/` between the parts on every platform.
 
@@ -9,8 +9,63 @@ use std::{
 
 use crate::store::write_atomically;
 
-/// The extension of scripts.
+/// The extension a script gets when none is given.
 pub const EXTENSION: &str = "sh";
+/// The extensions of scripts.
+pub const EXTENSIONS: &[&str] = &["sh", "ps1"];
+
+/// What runs a script, by its extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shell {
+    /// `.sh`: `sh`, or `cmd` on Windows unless the settings say otherwise.
+    Sh,
+    /// `.ps1`: PowerShell.
+    PowerShell,
+}
+
+impl Shell {
+    pub fn of(path: &str) -> Self {
+        if extension(path).is_some_and(|e| e.eq_ignore_ascii_case("ps1")) {
+            Shell::PowerShell
+        } else {
+            Shell::Sh
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Shell::Sh => "sh",
+            Shell::PowerShell => "ps1",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Shell::Sh => "sh",
+            Shell::PowerShell => "PowerShell",
+        }
+    }
+}
+
+/// The extension of a script's path, if it has one of [`EXTENSIONS`].
+fn extension(path: &str) -> Option<&str> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let (_, extension) = name.rsplit_once('.')?;
+    EXTENSIONS.iter().find(|e| e.eq_ignore_ascii_case(extension)).map(|_| extension)
+}
+
+/// Whether a path is a script's: it ends with one of [`EXTENSIONS`].
+pub fn is_script(path: &str) -> bool {
+    extension(path).is_some()
+}
+
+/// The path without a script's extension.
+pub fn without_extension(path: &str) -> &str {
+    match extension(path) {
+        Some(extension) => &path[..path.len() - extension.len() - 1],
+        None => path,
+    }
+}
 
 /// A file or folder of the scripts folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,17 +94,18 @@ impl Entry {
 /// The name a script goes by: its file name without the extension.
 pub fn stem(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
-    name.strip_suffix(&format!(".{EXTENSION}")).unwrap_or(name)
+    without_extension(name)
 }
 
-/// A script's path as typed: the extension may be left out.
+/// A script's path as typed: the extension may be left out, for `.sh`.
 pub fn with_extension(path: &str) -> String {
+    with_extension_of(path, Shell::Sh)
+}
+
+/// A script's path as typed, with `shell`'s extension if it has none.
+pub fn with_extension_of(path: &str, shell: Shell) -> String {
     let path = path.trim().trim_start_matches('/');
-    if path.ends_with(&format!(".{EXTENSION}")) {
-        path.to_owned()
-    } else {
-        format!("{path}.{EXTENSION}")
-    }
+    if is_script(path) { path.to_owned() } else { format!("{path}.{}", shell.extension()) }
 }
 
 #[derive(Debug, Clone)]
@@ -89,7 +145,7 @@ impl ScriptDir {
             .filter_map(|entry| {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 let is_dir = entry.file_type().ok()?.is_dir();
-                let script = name.ends_with(&format!(".{EXTENSION}"));
+                let script = !is_dir && is_script(&name);
                 (!name.starts_with('.') && (is_dir || script)).then_some((is_dir, name))
             })
             .collect();
@@ -110,6 +166,20 @@ impl ScriptDir {
 
     pub fn exists(&self, path: &str) -> bool {
         self.file(path).is_ok_and(|file| file.is_file())
+    }
+
+    /// The script a path as typed names: as it is with an extension; else the `.sh` one, or the
+    /// `.ps1` one if only that is there.
+    pub fn resolve(&self, path: &str) -> String {
+        let path = path.trim().trim_start_matches('/');
+        if is_script(path) {
+            return path.to_owned();
+        }
+        EXTENSIONS
+            .iter()
+            .map(|extension| format!("{path}.{extension}"))
+            .find(|script| self.exists(script))
+            .unwrap_or_else(|| with_extension(path))
     }
 
     pub fn read(&self, path: &str) -> Result<String, String> {
@@ -142,14 +212,19 @@ impl ScriptDir {
         Ok(path)
     }
 
-    /// Renames within the same folder; a new name may also move it down into folders.
+    /// Renames within the same folder; a new name may also move it down into folders. A script's
+    /// new name without an extension keeps the one it had.
     pub fn rename(&self, path: &str, name: &str) -> Result<String, String> {
         let from = self.file(path)?;
         let is_dir = from.is_dir();
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         let name = name.trim().trim_end_matches('/');
         let joined = if folder.is_empty() { name.to_owned() } else { format!("{folder}/{name}") };
-        let target = if is_dir { checked(&joined)? } else { checked(&with_extension(&joined))? };
+        let target = if is_dir {
+            checked(&joined)?
+        } else {
+            checked(&with_extension_of(&joined, Shell::of(path)))?
+        };
         let to = self.root.join(&target);
         if to.exists() {
             return Err(format!("{target} already exists"));
@@ -167,7 +242,8 @@ impl ScriptDir {
         let mut changed = Vec::new();
         for path in self.files() {
             if let Ok(text) = self.read(&path)
-                && let Some(renamed) = crate::taskfile::rename_includes(&text, from, to)
+                && let Some(renamed) =
+                    crate::taskfile::rename_includes(&text, Shell::of(&path), from, to)
                 && self.write(&path, &renamed).is_ok()
             {
                 changed.push(path);
@@ -231,6 +307,30 @@ mod tests {
         let entry = Entry { path: "web/dev.sh".into(), is_dir: false };
         assert_eq!((entry.depth(), entry.name(), entry.folder()), (1, "dev.sh", "web"));
         assert_eq!(stem("web/dev.sh"), "dev");
+    }
+
+    #[test]
+    fn powershell_scripts_are_scripts_too() {
+        let (_dir, scripts) = scripts();
+        assert_eq!(scripts.create("", "win/build.ps1").unwrap(), "win/build.ps1");
+        scripts.create("win", "build").unwrap();
+        fs::write(scripts.root().join("win/x.psm1"), "").unwrap();
+        assert_eq!(scripts.files(), ["win/build.ps1", "win/build.sh"]);
+        assert_eq!(Shell::of("win/build.ps1"), Shell::PowerShell);
+        assert_eq!(Shell::of("win/BUILD.PS1"), Shell::PowerShell);
+        assert_eq!(Shell::of("win/build.sh"), Shell::Sh);
+        assert_eq!(stem("win/build.ps1"), "build");
+        assert_eq!(without_extension("a.b/c.ps1"), "a.b/c");
+        assert_eq!(without_extension("a.b/c"), "a.b/c");
+        assert_eq!(with_extension_of("x", Shell::PowerShell), "x.ps1");
+        assert_eq!(with_extension_of("x.sh", Shell::PowerShell), "x.sh");
+        assert_eq!(scripts.resolve("win/build"), "win/build.sh");
+        scripts.delete("win/build.sh").unwrap();
+        assert_eq!(scripts.resolve("win/build"), "win/build.ps1");
+        assert_eq!(scripts.resolve("win/new"), "win/new.sh");
+        // A rename keeps the extension unless a new one is given.
+        assert_eq!(scripts.rename("win/build.ps1", "make").unwrap(), "win/make.ps1");
+        assert_eq!(scripts.rename("win/make.ps1", "make.sh").unwrap(), "win/make.sh");
     }
 
     #[test]

@@ -27,8 +27,9 @@ scripts); on the right, the editor and the output.
 - `:` — command line with completion: `:run web/dev`, `:runall web`, `:edit web/dev`, `:stopall`, `:q`.
 - `?` — every key, `F1` — how it all works.
 
-**Scripts** are `.sh` files in the data directory's `scripts/` folder, run by `sh -c` whole. One
-script can be in many collections. `# include: common/setup` at the top runs another script first,
+**Scripts** are `.sh` files in the data directory's `scripts/` folder, run by `sh -c` whole, or
+`.ps1` files, run by PowerShell (`pwsh`, or Windows PowerShell), with completion of cmdlets and
+their parameters. One script can be in many collections. `# include: common/setup` at the top runs another script first,
 in the same shell (its variables are there for the rest), with a status of its own:
 
 ```sh

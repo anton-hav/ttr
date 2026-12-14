@@ -23,9 +23,8 @@ use ratatui::{
 use ttr_core::{
     CollectionDef, Collections, Exit, ItemDef, Output, Place, RunEvent, ScriptDir, Settings, Spec,
     collections::{effective, env_line},
-    name_problem, resolve_dir, runner,
-    scripts::{self, EXTENSION},
-    taskfile::{self, MARK, Marker},
+    name_problem, resolve_dir, runner, scripts,
+    taskfile::{self, Dialect, MARK, Marker},
 };
 use ttr_ui::{
     Decorations, Editor, EditorMode, Picker, PickerAction, PopupRow, Request, TextInput, fit,
@@ -43,6 +42,7 @@ use crate::{
     keymap::{Binding, COMMANDS, Target, WINDOW_KEYS, group_at},
     layout::{Change, Divider, MIN, MIN_LEFT, Sizes},
     model::{Collection, Key, Model, Part, PartStatus, Row, Status, Task},
+    powershell::Catalog,
     view::{self, Marks, Selection, SelectionKind, Shape},
 };
 
@@ -221,6 +221,8 @@ pub struct App {
     active_tab: usize,
     /// The programs of `PATH`, for completion, read once.
     commands: Option<Vec<String>>,
+    /// What PowerShell has, for completing `.ps1` scripts, made when first needed.
+    powershell: Option<Catalog>,
     wrap: bool,
     zoom: bool,
     sizes: Sizes,
@@ -279,6 +281,7 @@ impl App {
             tabs: Vec::new(),
             active_tab: 0,
             commands: None,
+            powershell: None,
             wrap: false,
             zoom: false,
             search: None,
@@ -367,6 +370,9 @@ impl App {
         }
         if self.last_scan.elapsed() >= RESCAN {
             self.rescan();
+        }
+        if self.powershell.as_ref().is_some_and(Catalog::changed) {
+            self.update_completion();
         }
         if let Some(since) = self.quitting {
             let running = self.model.tasks().any(|(_, _, t)| t.status.is_running());
@@ -643,7 +649,7 @@ impl App {
                     return Err((0, "a script is needed: Tab completes".into()));
                 }
                 let script =
-                    scripts::checked(&scripts::with_extension(&values[0])).map_err(|e| (0, e))?;
+                    scripts::checked(&self.scripts.resolve(&values[0])).map_err(|e| (0, e))?;
                 let mut name = values[1].clone();
                 if !name.is_empty()
                     && let Some(problem) = name_problem(&name)
@@ -756,7 +762,7 @@ impl App {
         match self.selected() {
             Some(row) => {
                 let script =
-                    if script.is_empty() { String::new() } else { scripts::with_extension(script) };
+                    if script.is_empty() { String::new() } else { self.scripts.resolve(script) };
                 self.item_form(row.collection(), None, &script);
             }
             None => self.error("add a collection first: A".into()),
@@ -773,8 +779,7 @@ impl App {
             if !name.is_empty() {
                 return self.rename_script(&path, name);
             }
-            let current =
-                current.strip_suffix(&format!(".{EXTENSION}")).unwrap_or(&current).to_owned();
+            let current = current.strip_suffix(".sh").unwrap_or(&current).to_owned();
             self.mode = Mode::Prompt(PromptFor::RenameScript(path), TextInput::new(current));
             return;
         }
@@ -949,7 +954,7 @@ impl App {
             Ok(path) => {
                 self.files.scan(&self.scripts);
                 self.files.select(&path);
-                if path.ends_with(&format!(".{EXTENSION}")) {
+                if scripts::is_script(&path) {
                     self.open_editor(&path);
                     self.info(format!("made {path}: c in the files adds it to a collection"));
                 }
@@ -1046,7 +1051,7 @@ impl App {
     /// `:edit`: the script named, or the one under the cursor.
     fn edit(&mut self, arg: &str) {
         if !arg.is_empty() {
-            let script = scripts::with_extension(arg);
+            let script = self.scripts.resolve(arg);
             if !self.scripts.exists(&script) {
                 return self.error(format!("no script {script}: :new makes one"));
             }
@@ -1236,7 +1241,7 @@ impl App {
         let Some(path) = taskfile::include_path(&line) else {
             return self.error("gf opens the script of an # include: line".into());
         };
-        let script = scripts::with_extension(path);
+        let script = taskfile::include_target(path, &editing.script);
         if !self.scripts.exists(&script) {
             return self.error(format!("no script {script}: :new {path} makes it"));
         }
@@ -1286,7 +1291,8 @@ impl App {
         if path.is_empty() {
             return self.error("name the new script: :saveas path".into());
         }
-        let script = match scripts::checked(&scripts::with_extension(path)) {
+        let kind = scripts::Shell::of(&editing.script);
+        let script = match scripts::checked(&scripts::with_extension_of(path, kind)) {
             Ok(script) => script,
             Err(e) => return self.error(e),
         };
@@ -1398,8 +1404,15 @@ impl App {
         let text = editing.editor.text();
         let cursor = editing.editor.cursor_byte();
         let commands = self.commands.get_or_insert_with(path_commands).clone();
-        let scripts: Vec<(String, String)> =
-            self.script_summaries().into_iter().filter(|(f, _)| *f != script).collect();
+        let shell = scripts::Shell::of(&script);
+        let scripts: Vec<(String, String)> = self
+            .script_summaries()
+            .into_iter()
+            .filter(|(f, _)| *f != script && scripts::Shell::of(f) == shell)
+            .collect();
+        if shell == scripts::Shell::PowerShell && self.powershell.is_none() {
+            self.powershell = Some(Catalog::new(self.settings.powershell()));
+        }
         let parts = taskfile::parts(&self.scripts, &script).unwrap_or_default();
         let included: Vec<(String, String)> = parts
             .iter()
@@ -1435,6 +1448,8 @@ impl App {
             dir: &dir,
             vars: &vars,
             included: &included,
+            shell,
+            powershell: self.powershell.as_ref(),
         };
         let found = complete(&text, cursor, &sources);
         if let Some(editing) = &mut self.editing {
@@ -1520,11 +1535,22 @@ impl App {
         }
         self.save_editor();
         let full = self.model.full_name(c, t);
-        let shell = self.settings.shell();
-        let cmd = shell.first().is_some_and(|program| {
-            let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_lowercase();
-            name == "cmd" || name == "cmd.exe"
-        });
+        let item_script = &self.model.collections[c].tasks[t].def.script;
+        let (shell, dialect) = match scripts::Shell::of(item_script) {
+            scripts::Shell::Sh => {
+                let shell = self.settings.shell();
+                let cmd = shell.first().is_some_and(|program| {
+                    let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_lowercase();
+                    name == "cmd" || name == "cmd.exe"
+                });
+                (shell, if cmd { Dialect::Cmd } else { Dialect::Sh })
+            }
+            scripts::Shell::PowerShell => {
+                let mut shell = self.settings.powershell();
+                shell.push("-EncodedCommand".into());
+                (shell, Dialect::PowerShell)
+            }
+        };
         let collection = self.model.collections[c].def.clone();
         let item = self.model.collections[c].tasks[t].def.clone();
         let parts = taskfile::parts(&self.scripts, &item.script);
@@ -1550,8 +1576,11 @@ impl App {
         task.missing = false;
         let header = taskfile::parse(&main.text);
         let (dir, env) = effective(&header, &collection, &item, &base);
-        let command = taskfile::shell_command(&parts, cmd);
-        if parts.len() > 1 && !cmd {
+        let mut command = taskfile::shell_command(&parts, dialect);
+        if dialect == Dialect::PowerShell {
+            command = taskfile::encoded(&command);
+        }
+        if parts.len() > 1 && dialect != Dialect::Cmd {
             task.parts = parts
                 .iter()
                 .map(|p| Part { script: p.script.clone(), status: PartStatus::Waiting })
@@ -1569,6 +1598,17 @@ impl App {
                 task.ran_in = Some(dir.display().to_string());
             }
             Err(e) => {
+                let e = if dialect == Dialect::PowerShell
+                    && e.kind() == std::io::ErrorKind::NotFound
+                {
+                    format!(
+                        "{} isn't installed: get PowerShell at https://aka.ms/powershell, or set \
+                         powershell in config.toml",
+                        shell[0]
+                    )
+                } else {
+                    e.to_string()
+                };
                 task.run = None;
                 task.parts.clear();
                 task.status = Status::Failed { exit: None, took: Duration::ZERO };
@@ -3002,7 +3042,7 @@ impl App {
         };
         let mut title = vec![" ✎".cyan()];
         for (i, tab) in self.tabs.iter().enumerate() {
-            let script = tab.script.strip_suffix(&format!(".{EXTENSION}")).unwrap_or(&tab.script);
+            let script = tab.script.strip_suffix(".sh").unwrap_or(&tab.script);
             let task = match &tab.task {
                 Some(Key::Task(collection, name)) => self.model.find(collection, name),
                 _ => None,

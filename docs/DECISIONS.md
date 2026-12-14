@@ -19,6 +19,16 @@ otherwise undo by accident. What is planned is in the GitHub issues.
 
 - A script is the file itself (`.sh`, run as `sh -c <file text>`), not a description of it: what
   you edit is what runs. On Windows (`cmd /C`) the command lines are joined with `&&`.
+- The extension says what runs a script: `.sh` goes to `sh` (or `cmd`, or the `shell` setting),
+  `.ps1` to PowerShell, given as `-EncodedCommand` so nothing needs quoting. A path typed without
+  an extension is the `.sh` script's; an include without one is a script of the including one's
+  kind, and a script includes only its own kind, as the parts share one shell.
+- In PowerShell each part is a dot-sourced script block (what it sets stays, `return` ends it),
+  piped to `Out-Default` so its output comes before the marker after it. A part fails if it throws
+  or if `$LASTEXITCODE` is not 0 at its end; PowerShell has no single exit status to go by.
+- PowerShell's commands for completion come from `Get-Command`, asked in the background the first
+  time a `.ps1` script completes, and each command's parameters when first typed; a built-in list
+  of common cmdlets covers the wait and machines without PowerShell.
 - Scripts live apart from collections (`scripts/`, `collections.toml`), so one script can be in
   many collections; renaming a script carries its items and the `# include:` lines naming it.
 - Parameters have three levels, each over the one before: the script's `# dir:` / `# env:`, the
