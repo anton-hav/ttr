@@ -56,14 +56,19 @@ fn lines(task: &Task) -> Vec<String> {
         .collect()
 }
 
-/// A variable in a script, as the platform's shell reads it.
+/// Whether scripts go to cmd: on Windows without Git.
+fn cmd() -> bool {
+    ttr_core::is_cmd(&ttr_core::Settings::default().shell())
+}
+
+/// A variable in a script: as sh writes it, which ttr turns into cmd's.
 fn var(name: &str) -> String {
-    if cfg!(windows) { format!("%{name}%") } else { format!("${name}") }
+    format!("${name}")
 }
 
 /// The command that prints the current folder.
 fn pwd() -> &'static str {
-    if cfg!(windows) { "cd" } else { "pwd" }
+    if cmd() { "cd" } else { "pwd" }
 }
 
 fn scripts_of_tabs(app: &App) -> Vec<String> {

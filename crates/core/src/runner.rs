@@ -267,7 +267,7 @@ mod tests {
         let mut env = BTreeMap::new();
         env.insert("TTR_TEST".to_owned(), "hello".to_owned());
         let (notify, rx) = collect();
-        let command = if cfg!(windows) {
+        let command = if crate::is_cmd(&shell()) {
             "echo %TTR_TEST% & cd & exit 3"
         } else {
             "echo $TTR_TEST; pwd; exit 3"

@@ -18,7 +18,10 @@ otherwise undo by accident. What is planned is in the GitHub issues.
 ## Scripts and collections
 
 - A script is the file itself (`.sh`, run as `sh -c <file text>`), not a description of it: what
-  you edit is what runs. On Windows (`cmd /C`) the command lines are joined with `&&`.
+  you edit is what runs. On Windows it goes to Git for Windows' `sh.exe` when Git is installed
+  (found on `PATH`, next to `git.exe`, or in Program Files; never WSL's `bash.exe`, which lives
+  apart from Windows' folders), so `.sh` scripts mean the same everywhere. Without it, `cmd /C`:
+  the command lines are joined with `&&` and `$NAME` / `${NAME}` become `%NAME%`.
 - The extension says what runs a script: `.sh` goes to `sh` (or `cmd`, or the `shell` setting),
   `.ps1` to PowerShell, given as `-EncodedCommand` so nothing needs quoting. A path typed without
   an extension is the `.sh` script's; an include without one is a script of the including one's
