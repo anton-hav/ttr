@@ -2,10 +2,16 @@
 
 ## Unreleased
 
+### Changed
+
+- Windows: `.sh` scripts run in `cmd /C` again, as in 0.1.0, not in Git's sh; variables are
+  `%NAME%`, and `$NAME` still becomes `%NAME%`. Git's sh is the `shell` setting
+  `["C:\\Program Files\\Git\\bin\\sh.exe", "-c"]`.
+
 ### Fixed
 
-- Windows: `s` stops a `.sh` task again. What Git's sh started went on running, and the task with
-  it; now everything a task started ends with it.
+- Windows: `s` stops a task again. What Git's sh started went on running, and the task with it;
+  now everything a task started ends with it, whatever the shell.
 
 ## v0.2.0
 

@@ -56,7 +56,7 @@ fn lines(task: &Task) -> Vec<String> {
         .collect()
 }
 
-/// Whether scripts go to cmd: on Windows without Git.
+/// Whether scripts go to cmd: on Windows.
 fn cmd() -> bool {
     ttr_core::is_cmd(&ttr_core::Settings::default().shell())
 }
@@ -444,7 +444,9 @@ fn moves_the_data_dir() {
 fn stops_and_restarts() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, rx) = app(dir.path());
-    app.scripts.write("long.sh", "echo started; sleep 30\n").unwrap();
+    let long =
+        if cmd() { "echo started\nping -n 30 127.0.0.1\n" } else { "echo started; sleep 30\n" };
+    app.scripts.write("long.sh", long).unwrap();
     collection(&mut app, "web", "", "");
     item(&mut app, "web", "long", "", "", "");
     command(&mut app, "run web/long");

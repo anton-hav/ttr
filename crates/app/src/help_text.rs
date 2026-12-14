@@ -46,7 +46,7 @@ pub const TOPICS: &[Topic] = &[
             "- y in Files copies the script under the cursor: it asks for the copy's name, in the same folder, and keeps the extension unless one is given.",
             "- Renaming a script or a folder in ttr changes the collections that run it too, and the # include: lines of the scripts that include it. Deleting a script leaves its tasks, marked no script.",
             "- :new web/dev makes a script, :new win/build.ps1 a PowerShell one, :edit web/dev opens one, Space F finds one. A path without an extension is the .sh script's.",
-            "The whole file goes to the shell, sh -c by default, so a script can have many lines, variables, if and for. On Windows that is the sh of Git for Windows, if Git is installed. Without it, scripts go to cmd /C, which takes one line: the lines run one after another, each only if the one before succeeded, and $NAME or ${NAME} becomes cmd's %NAME%.",
+            "The whole file goes to the shell, sh -c by default, so a script can have many lines, variables, if and for. On Windows scripts go to cmd /C, which takes one line: the lines run one after another, each only if the one before succeeded. Variables are cmd's %NAME%; $NAME and ${NAME} become %NAME% too.",
             "A .ps1 script runs in PowerShell: pwsh, or Windows PowerShell where pwsh isn't installed, on Linux too. It has the same # include:, # dir: and # env: lines, and fails if it throws or if the last program it ran exited with an error. Its colors stay while force_color is on.",
         ],
     ),
@@ -158,7 +158,7 @@ pub const TOPICS: &[Topic] = &[
             "- :datadir says where it is, and :datadir path moves the files there and keeps them there from now on. ttr --data-dir does the same from a shell.",
             "- TTR_DIR, if set, decides instead, for that shell only: handy for a sandbox or a project's own scripts.",
             "- What older versions kept is brought over on start: the tasks folder becomes scripts and collections, with the # dir: and # env: lines going to the items, and collections.toml of the config folder too.",
-            "config.toml has the settings. max_lines (20000): the output kept per task. force_color (true). stop_timeout_secs (5). shell: the program and arguments the script goes to, by default [\"sh\", \"-c\"]; on Windows Git's sh.exe, or [\"cmd\", \"/C\"] without Git; [\"bash\", \"-c\"] lets the scripts use bash. powershell: what runs .ps1 scripts, before -EncodedCommand, by default [\"pwsh\", \"-NoProfile\", \"-NonInteractive\"], or powershell instead of pwsh on Windows without it. tasks_width (36).",
+            "config.toml has the settings. max_lines (20000): the output kept per task. force_color (true). stop_timeout_secs (5). shell: the program and arguments the script goes to, by default [\"sh\", \"-c\"], or [\"cmd\", \"/C\"] on Windows, where [\"C:\\\\Program Files\\\\Git\\\\bin\\\\sh.exe\", \"-c\"] runs them in Git's sh; [\"bash\", \"-c\"] lets the scripts use bash. powershell: what runs .ps1 scripts, before -EncodedCommand, by default [\"pwsh\", \"-NoProfile\", \"-NonInteractive\"], or powershell instead of pwsh on Windows without it. tasks_width (36).",
         ],
     ),
 ];

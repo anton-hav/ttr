@@ -14,8 +14,8 @@ dev/sandbox/sandbox.sh reset    # put the samples back after changing them in tt
 ttr starts in `dev/sandbox` with `TTR_DIR=dev/sandbox/.state` (git-ignored; `scripts/` and
 `collections.toml` are copied there on the first run), so what you add, edit or delete in ttr
 changes only the copy. Tasks without a directory run in `dev/sandbox`, and `frontend` / `api` are
-relative to it. Linux, or Windows with Git installed: the scripts are `sh`, and ttr finds Git's;
-the `.ps1` ones need PowerShell (`pwsh`).
+relative to it. Linux, or Windows with Git's sh as the `shell` setting: the scripts are `sh`; the
+`.ps1` ones need PowerShell (`pwsh`).
 
 ## What to try
 
