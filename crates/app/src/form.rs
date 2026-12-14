@@ -1,5 +1,6 @@
 //! A form of text fields, some with completion: a script of the scripts folder, or a folder on
-//! disk. The collection and item forms are made of it.
+//! disk; some open a window of their own: the variables, the scripts of `package.json`. The
+//! collection and item forms are made of it.
 
 use std::{
     collections::BTreeMap,
@@ -36,6 +37,19 @@ pub enum Kind {
     /// Variables, edited in their own window: what the levels before set, and the name of the
     /// level edited.
     Env(Vec<Inherited>, &'static str),
+    /// Scripts of the `package.json` in the folder of the form's directory field, against this
+    /// one, chosen in a list; the value is their names, by commas.
+    Package(PathBuf),
+}
+
+/// The list of a `package.json`'s scripts, each chosen or not.
+#[derive(Debug)]
+struct Checklist {
+    /// Name, command, chosen.
+    items: Vec<(String, String, bool)>,
+    cursor: usize,
+    /// Where the file is, for the title.
+    file: String,
 }
 
 #[derive(Debug)]
@@ -73,6 +87,15 @@ impl Field {
     fn is_env(&self) -> bool {
         matches!(self.kind, Kind::Env(..))
     }
+
+    fn is_package(&self) -> bool {
+        matches!(self.kind, Kind::Package(..))
+    }
+}
+
+/// The names of a [`Kind::Package`] value.
+pub fn package_names(value: &str) -> Vec<String> {
+    value.split(',').map(str::trim).filter(|n| !n.is_empty()).map(String::from).collect()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -94,6 +117,8 @@ pub struct Form {
     chosen: Option<usize>,
     /// The variables window of the focused field, while open.
     env_editor: Option<EnvEditor>,
+    /// The `package.json` list of the focused field, while open.
+    checklist: Option<Checklist>,
     pub error: Option<String>,
 }
 
@@ -106,7 +131,78 @@ impl Form {
             hint,
             chosen: None,
             env_editor: None,
+            checklist: None,
             error: None,
+        }
+    }
+
+    /// Opens the list of the `package.json` scripts, in the folder the directory field says.
+    fn open_checklist(&mut self) {
+        let Kind::Package(base) = &self.fields[self.focus].kind else {
+            return;
+        };
+        let dir_value = self
+            .fields
+            .iter()
+            .find(|f| matches!(f.kind, Kind::Dir(_)))
+            .map(|f| f.input.value().trim().to_owned())
+            .unwrap_or_default();
+        let dir = resolve_dir(&dir_value, base);
+        let scripts = crate::package::scripts(&dir);
+        let chosen = package_names(self.fields[self.focus].input.value());
+        if scripts.is_empty() && chosen.is_empty() {
+            self.error = Some(format!("no scripts in {}", dir.join("package.json").display()));
+            return;
+        }
+        let mut items: Vec<(String, String, bool)> = scripts
+            .iter()
+            .map(|(name, command)| {
+                let what = if crate::package::is_hook(name, &scripts) {
+                    format!("hook · {command}")
+                } else {
+                    command.clone()
+                };
+                (name.clone(), what, chosen.contains(name))
+            })
+            .collect();
+        for name in chosen {
+            if !items.iter().any(|(n, _, _)| *n == name) {
+                items.push((name, "not in package.json".into(), true));
+            }
+        }
+        let file = dir.join("package.json").display().to_string();
+        self.checklist = Some(Checklist { items, cursor: 0, file });
+    }
+
+    fn on_checklist_key(&mut self, key: KeyEvent) {
+        let Some(list) = &mut self.checklist else {
+            return;
+        };
+        let len = list.items.len();
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down if len > 0 => list.cursor = (list.cursor + 1) % len,
+            KeyCode::Char('k') | KeyCode::Up if len > 0 => {
+                list.cursor = (list.cursor + len - 1) % len;
+            }
+            KeyCode::Char(' ') | KeyCode::Char('x') => {
+                if let Some(item) = list.items.get_mut(list.cursor) {
+                    item.2 = !item.2;
+                }
+            }
+            KeyCode::Char('a') => {
+                let all = list.items.iter().all(|i| i.2);
+                list.items.iter_mut().for_each(|i| i.2 = !all);
+            }
+            KeyCode::Enter => {
+                let names: Vec<&str> =
+                    list.items.iter().filter(|i| i.2).map(|i| i.0.as_str()).collect();
+                let value = names.join(", ");
+                self.fields[self.focus].input.set(value);
+                self.checklist = None;
+                self.error = None;
+            }
+            KeyCode::Esc => self.checklist = None,
+            _ => {}
         }
     }
 
@@ -145,7 +241,7 @@ impl Form {
         let field = &self.fields[self.focus];
         let typed = field.input.value();
         let found = match &field.kind {
-            Kind::Text | Kind::Env(..) => Vec::new(),
+            Kind::Text | Kind::Env(..) | Kind::Package(_) => Vec::new(),
             Kind::Script(scripts) => {
                 let items = scripts
                     .iter()
@@ -181,11 +277,21 @@ impl Form {
             }
             return FormAction::None;
         }
+        if self.checklist.is_some() {
+            self.on_checklist_key(key);
+            return FormAction::None;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let last = self.fields.len() - 1;
         let env = self.fields[self.focus].is_env();
+        let package = self.fields[self.focus].is_package();
         match key.code {
             KeyCode::Enter | KeyCode::Char(_) if env && !ctrl => self.open_env(),
+            KeyCode::Enter | KeyCode::Char(' ') if package => self.open_checklist(),
+            KeyCode::Backspace | KeyCode::Delete if package => {
+                self.fields[self.focus].input.set(String::new());
+            }
+            KeyCode::Char(_) if package && !ctrl => {}
             KeyCode::Esc => return FormAction::Cancel,
             KeyCode::Char('s') if ctrl => return self.submit(),
             KeyCode::Char('n' | 'j') if ctrl => self.choose(1),
@@ -297,7 +403,16 @@ impl Form {
             let label = if self.focus == i { label.cyan().bold() } else { label.into() };
             frame.render_widget(Paragraph::new(label), Rect { y, height: 1, ..inner });
             let input = Rect { x: input_x, y, width: input_width, height: 1 };
-            if field.is_env() {
+            if field.is_package() {
+                let value = field.input.value();
+                let line = if value.is_empty() {
+                    Line::from(field.placeholder.clone().dark_gray())
+                } else {
+                    Line::from(fit(value, usize::from(input_width), false))
+                };
+                let line = if self.focus == i { line.cyan() } else { line };
+                frame.render_widget(Paragraph::new(line), input);
+            } else if field.is_env() {
                 let summary = crate::env::summary(&field.env, usize::from(input_width));
                 let line = if summary.is_empty() {
                     Line::from(field.placeholder.clone().dark_gray())
@@ -333,7 +448,48 @@ impl Form {
         if let Some(editor) = &self.env_editor {
             editor.render(frame);
         }
+        if let Some(list) = &self.checklist {
+            render_checklist(frame, list);
+        }
     }
+}
+
+fn render_checklist(frame: &mut Frame, list: &Checklist) {
+    let rows = list.items.len().max(1);
+    let height = u16::try_from(rows).unwrap_or(u16::MAX).saturating_add(2).min(frame.area().height);
+    let area = centered(frame.area(), WIDTH - 4, height);
+    frame.render_widget(Clear, area);
+    let block = Block::bordered()
+        .title(format!(" {} ", list.file))
+        .title_bottom(" Space chooses · a all · Enter takes · Esc cancels ")
+        .border_style(Style::new().fg(Color::Cyan));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let width = usize::from(inner.width);
+    let name_width = list.items.iter().map(|i| text_width(&i.0)).max().unwrap_or(0).min(width / 2);
+    // Scrolled so the cursor shows.
+    let shown = usize::from(inner.height).max(1);
+    let top = list.cursor.saturating_sub(shown - 1);
+    let lines: Vec<Line> = list
+        .items
+        .iter()
+        .enumerate()
+        .skip(top)
+        .take(shown)
+        .map(|(i, (name, what, chosen))| {
+            let mark = if *chosen { "[x] " } else { "[ ] " };
+            let name = fit(name, name_width, false);
+            let rest = width.saturating_sub(4 + name_width + 2);
+            let line = Line::from(vec![
+                mark.into(),
+                name.into(),
+                "  ".into(),
+                fit(what, rest, false).dark_gray(),
+            ]);
+            if i == list.cursor { line.reversed() } else { line }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 /// The folder part of what is typed, as typed, and the names of its subfolders starting with the
@@ -452,5 +608,50 @@ mod tests {
         f.fail(0, "no".into());
         assert_eq!((f.focus, f.error.as_deref()), (0, Some("no")));
         assert_eq!(press(&mut f, KeyCode::Esc), FormAction::Cancel);
+    }
+
+    #[test]
+    fn package_scripts_are_chosen_in_a_list() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("web")).unwrap();
+        std::fs::write(
+            dir.path().join("web/package.json"),
+            r#"{"scripts": {"dev": "vite", "build": "vite build", "predev": "x"}}"#,
+        )
+        .unwrap();
+        let fields = vec![
+            Field::new("Name", "web", Kind::Text, ""),
+            Field::new("Directory", "", Kind::Dir(dir.path().into()), ""),
+            Field::new("Package", "gone", Kind::Package(dir.path().into()), ""),
+        ];
+        let mut f = Form::new("t", fields, Vec::new()).focus(2);
+        // No package.json where the directory is: nothing but what was chosen.
+        press(&mut f, KeyCode::Enter);
+        let names: Vec<&str> =
+            f.checklist.as_ref().unwrap().items.iter().map(|i| i.0.as_str()).collect();
+        assert_eq!(names, ["gone"]);
+        press(&mut f, KeyCode::Esc);
+        f.focus = 1;
+        typed(&mut f, "web");
+        f.focus = 2;
+        press(&mut f, KeyCode::Enter);
+        let list = f.checklist.as_ref().unwrap();
+        let names: Vec<&str> = list.items.iter().map(|i| i.0.as_str()).collect();
+        assert_eq!(names, ["build", "dev", "predev", "gone"]);
+        assert!(list.items[2].1.starts_with("hook"));
+        // build chosen, gone unchosen.
+        press(&mut f, KeyCode::Char(' '));
+        for _ in 0..3 {
+            press(&mut f, KeyCode::Char('j'));
+        }
+        press(&mut f, KeyCode::Char(' '));
+        press(&mut f, KeyCode::Enter);
+        assert!(f.checklist.is_none());
+        // Typing doesn't change it; Backspace empties it.
+        typed(&mut f, "zz");
+        assert_eq!(f.fields[2].input.value(), "build");
+        assert_eq!(package_names("dev, build ,"), ["dev", "build"]);
+        press(&mut f, KeyCode::Backspace);
+        assert_eq!(f.fields[2].input.value(), "");
     }
 }

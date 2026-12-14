@@ -588,21 +588,10 @@ fn paths(typed: &str, dir: &Path, folders_only: bool) -> Vec<Suggestion> {
 
 /// The scripts of `package.json` in a folder, with their commands.
 fn package_scripts(dir: &Path) -> Vec<Suggestion> {
-    let Ok(text) = std::fs::read_to_string(dir.join("package.json")) else {
-        return Vec::new();
-    };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return Vec::new();
-    };
-    json.get("scripts")
-        .and_then(|s| s.as_object())
-        .map(|scripts| {
-            scripts
-                .iter()
-                .map(|(name, command)| suggestion(name, command.as_str().unwrap_or_default(), "n"))
-                .collect()
-        })
-        .unwrap_or_default()
+    crate::package::scripts(dir)
+        .into_iter()
+        .map(|(name, command)| suggestion(name, command, "n"))
+        .collect()
 }
 
 /// The targets of a `Makefile` in a folder, with the first line of their recipes.

@@ -38,7 +38,7 @@ use crate::{
     complete::{Found, Sources, complete, path_commands},
     env::{EnvAction, EnvEditor, Inherited},
     files::Files,
-    form::{Field, Form, FormAction, Kind},
+    form::{Field, Form, FormAction, Kind, package_names},
     help::{HelpAction, HelpWindow},
     help_text::TOPIC_NAMES,
     keymap::{Binding, COMMANDS, Target, WINDOW_KEYS, group_at},
@@ -467,6 +467,7 @@ impl App {
         self.collections_time = modified_time(&file);
         let at = self.selected().map(|row| self.model.key(row));
         let mut model = Model::load(defs, &self.scripts, self.settings.max_lines);
+        model.read_packages(&self.base, self.settings.max_lines);
         model.adopt(std::mem::take(&mut self.model));
         self.model = model;
         match at.and_then(|key| self.model.row_of(&key)) {
@@ -491,6 +492,7 @@ impl App {
             self.load_collections();
         } else {
             self.model.read_scripts(&self.scripts);
+            self.model.read_packages(&self.base, self.settings.max_lines);
         }
     }
 
@@ -543,6 +545,12 @@ impl App {
                 Kind::Dir(self.base.clone()),
                 "empty: the script's # dir:, else where ttr is started",
             ),
+            Field::new(
+                "Package",
+                &def.package.join(", "),
+                Kind::Package(self.base.clone()),
+                "none: Enter chooses scripts of the package.json in the directory",
+            ),
             Field::env("Env", def.env.clone(), Vec::new(), "collection"),
         ];
         let hint = vec![
@@ -551,6 +559,8 @@ impl App {
                 self.base.display()
             ),
             "The items' directory and variables override these.".to_owned(),
+            "The chosen package.json scripts are tasks too, run with npm, pnpm, yarn or bun."
+                .to_owned(),
         ];
         let (title, purpose) = match c {
             Some(_) => (format!("Collection {}", def.name), FormFor::Collection(def.name.clone())),
@@ -627,10 +637,12 @@ impl App {
                 {
                     return Err((0, format!("there is a collection {name} already")));
                 }
+                let package = values.get(2).map(|v| package_names(v)).unwrap_or_default();
                 let def = CollectionDef {
                     name: name.clone(),
                     dir: values[1].clone(),
                     env,
+                    package,
                     items: Vec::new(),
                 };
                 match current {
@@ -641,6 +653,7 @@ impl App {
                         open: true,
                     }),
                 }
+                self.model.read_packages(&self.base, self.settings.max_lines);
                 self.save_collections();
                 self.select(&Key::Collection(name));
             }
@@ -666,11 +679,9 @@ impl App {
                 }
                 let def = ItemDef { script: script.clone(), name, dir: values[2].clone(), env };
                 let tasks = &self.model.collections[c].tasks;
-                if tasks
-                    .iter()
-                    .enumerate()
-                    .any(|(i, t)| Some(i) != current && t.name() == def.name())
-                {
+                if tasks.iter().enumerate().any(|(i, t)| {
+                    Some(i) != current && t.package.is_none() && t.name() == def.name()
+                }) {
                     return Err((
                         1,
                         format!("{collection} has a {} already: name this one", def.name()),
@@ -695,6 +706,8 @@ impl App {
                     }
                 };
                 tasks[t].read(&self.scripts);
+                // Items before the package.json scripts.
+                self.model.read_packages(&self.base, self.settings.max_lines);
                 self.save_collections();
                 self.select(&Key::Task(collection.clone(), name));
             }
@@ -728,6 +741,12 @@ impl App {
                 let title = format!("{} · variables", def.name);
                 EnvEditor::new(title, "collection", def.env.clone(), Vec::new())
             }
+            Row::Task(c, t) if self.is_package(c, t) => {
+                return self.error(
+                    "a package.json script has the collection's variables: v on the collection"
+                        .into(),
+                );
+            }
             Row::Task(c, t) => {
                 let def = self.model.collections[c].tasks[t].def.clone();
                 let title = format!("{} · variables", self.model.full_name(c, t));
@@ -758,9 +777,24 @@ impl App {
     fn params(&mut self) {
         match self.subject() {
             Some(Row::Collection(c)) => self.collection_form(Some(c), ""),
+            Some(Row::Task(c, t)) if self.is_package(c, t) => self.package_form(c),
             Some(Row::Task(c, t)) => self.item_form(c, Some(t), ""),
             None => self.error("nothing here: A adds a collection".into()),
         }
+    }
+
+    /// Whether a task runs a script of `package.json`, not an item of its collection.
+    fn is_package(&self, c: usize, t: usize) -> bool {
+        self.model.task(c, t).is_some_and(|task| task.package.is_some())
+    }
+
+    /// The collection's form, at its package.json scripts.
+    fn package_form(&mut self, c: usize) {
+        self.collection_form(Some(c), "");
+        if let Mode::Form(form, purpose) = std::mem::replace(&mut self.mode, Mode::Normal) {
+            self.mode = Mode::Form(form.focus(2), purpose);
+        }
+        self.info("a package.json script runs with the collection's parameters".into());
     }
 
     fn add_item(&mut self, script: &str) {
@@ -834,6 +868,9 @@ impl App {
                 let Some((c, t)) = self.model.find(collection, name) else {
                     return;
                 };
+                if self.is_package(c, t) {
+                    return self.error("a package.json script goes by its name there".into());
+                }
                 let def = &mut self.model.collections[c].tasks[t].def;
                 def.name =
                     if scripts::stem(&def.script) == to { String::new() } else { to.to_owned() };
@@ -864,7 +901,10 @@ impl App {
             Key::Task(collection, name) => {
                 if let Some((c, t)) = self.model.find(collection, name) {
                     self.kill(c, t);
-                    self.model.collections[c].tasks.remove(t);
+                    let task = self.model.collections[c].tasks.remove(t);
+                    if let Some(script) = task.package {
+                        self.model.collections[c].def.package.retain(|s| *s != script);
+                    }
                 }
                 self.info(format!(
                     "{collection}/{name} is out of the collection; its script stays"
@@ -900,6 +940,12 @@ impl App {
             }
             Row::Task(c, t) => {
                 let to = t.saturating_add_signed(step);
+                if self.is_package(c, t)
+                    || self.model.task(c, to).is_some_and(|t| t.package.is_some())
+                {
+                    return self
+                        .error("package.json scripts come after the items, in its order".into());
+                }
                 let tasks = &mut self.model.collections[c].tasks;
                 if to >= tasks.len() || to == t {
                     return;
@@ -928,6 +974,11 @@ impl App {
         }
         let max_lines = self.settings.max_lines;
         let key = match self.selected() {
+            Some(Row::Task(c, t)) if self.is_package(c, t) => {
+                return self.error(
+                    "a package.json script is chosen, not copied: e on the collection".into(),
+                );
+            }
             Some(Row::Task(c, t)) => {
                 let collection = &self.model.collections[c];
                 let def = collection.tasks[t].def.clone();
@@ -942,9 +993,11 @@ impl App {
                 let taken: Vec<&str> = self.model.collections.iter().map(|c| c.name()).collect();
                 let source = &self.model.collections[c];
                 let name = numbered(source.name(), &taken);
+                // Its package.json scripts come with its settings.
                 let tasks = source
                     .tasks
                     .iter()
+                    .filter(|task| task.package.is_none())
                     .map(|task| {
                         let mut copy = Task::new(task.def.clone(), max_lines);
                         copy.read(&self.scripts);
@@ -953,6 +1006,7 @@ impl App {
                     .collect();
                 let def = CollectionDef { name: name.clone(), ..source.def.clone() };
                 self.model.collections.insert(c + 1, Collection { def, tasks, open: true });
+                self.model.read_packages(&self.base, max_lines);
                 Key::Collection(name)
             }
             None => return self.error("nothing here to copy".into()),
@@ -1156,6 +1210,15 @@ impl App {
             };
         }
         match self.selected() {
+            Some(Row::Task(c, t)) if self.is_package(c, t) => {
+                let task = &self.model.collections[c].tasks[t];
+                let dir = self.collection_dir(&self.model.collections[c].def);
+                self.info(format!(
+                    "{} in {}: package.json there has it",
+                    task.text.trim(),
+                    dir.display()
+                ));
+            }
             Some(Row::Task(c, t)) => {
                 let script = self.model.collections[c].tasks[t].def.script.clone();
                 if !self.scripts.exists(&script)
@@ -1639,7 +1702,14 @@ impl App {
         };
         let collection = self.model.collections[c].def.clone();
         let item = self.model.collections[c].tasks[t].def.clone();
-        let parts = taskfile::parts(&self.scripts, &item.script);
+        let package = self.model.collections[c].tasks[t].package.clone();
+        let parts = match &package {
+            Some(_) => {
+                let text = self.model.collections[c].tasks[t].text.clone();
+                Ok(vec![taskfile::Part { script: "package.json".into(), text }])
+            }
+            None => taskfile::parts(&self.scripts, &item.script),
+        };
         let run = self.next_run;
         let force_color = self.settings.force_color;
         let notify = self.notify.clone();
@@ -1658,8 +1728,10 @@ impl App {
             }
         };
         let main = parts.last().expect("the script itself is a part");
-        task.text = main.text.clone();
-        task.missing = false;
+        if package.is_none() {
+            task.text = main.text.clone();
+            task.missing = false;
+        }
         let header = taskfile::parse(&main.text);
         let (dir, env) = effective(&header, &collection, &item, &base);
         let mut command = taskfile::shell_command(&parts, dialect);
@@ -2321,7 +2393,11 @@ impl App {
             "runall" => {
                 task.is_some_and(|row| !self.model.collections[row.collection()].tasks.is_empty())
             }
-            "params" | "vars" => self.subject().is_some(),
+            "params" => self.subject().is_some(),
+            "vars" => match self.subject() {
+                Some(Row::Task(c, t)) => !self.is_package(c, t),
+                row => row.is_some(),
+            },
             "add" => task.is_some() && self.focus != Pane::Editor,
             "edit" => match self.focus {
                 Pane::Files => self.files.selected().is_some_and(|e| !e.is_dir),
@@ -2331,12 +2407,18 @@ impl App {
             "duplicate" => match self.focus {
                 Pane::Files => self.files.selected().is_some_and(|e| !e.is_dir),
                 Pane::Editor => false,
-                _ => task.is_some(),
+                _ => match task {
+                    Some(Row::Task(c, t)) => !self.is_package(c, t),
+                    row => row.is_some(),
+                },
             },
             "rename" | "delete" => match self.focus {
                 Pane::Files => self.files.selected().is_some(),
                 Pane::Editor => false,
-                _ => task.is_some(),
+                _ => match task {
+                    Some(Row::Task(c, t)) => command == "delete" || !self.is_package(c, t),
+                    row => row.is_some(),
+                },
             },
             "write" | "close" | "revert" | "block" | "saveas" | "saveas!" => editor,
             "bnext" | "bprevious" => editor && self.tabs.len() > 1,
@@ -2920,6 +3002,7 @@ impl App {
     /// What is said on the right of a task's row.
     fn status_text(task: &Task) -> Span<'static> {
         match task.status {
+            Status::Idle if task.missing && task.package.is_some() => "not in package.json".red(),
             Status::Idle if task.missing => "no script".red(),
             Status::Idle => Span::raw(""),
             Status::Running { since } => view::duration(since.elapsed()).yellow(),
@@ -3061,7 +3144,9 @@ impl App {
             }
             Row::Task(c, t) => {
                 let task = &self.model.collections[c].tasks[t];
-                let pen = if edited == Some(task.def.script.as_str()) {
+                let pen = if task.package.is_some() {
+                    "n".dark_gray()
+                } else if edited == Some(task.def.script.as_str()) {
                     "✎".cyan()
                 } else {
                     " ".into()
@@ -3196,6 +3281,7 @@ impl App {
         let collection = &self.model.collections[c];
         let task = &collection.tasks[t];
         let status = match task.status {
+            Status::Idle if task.missing && task.package.is_some() => " not in package.json ".red(),
             Status::Idle if task.missing => " no script ".red(),
             Status::Idle => " not run yet ".dark_gray(),
             Status::Running { since } => {
@@ -3218,7 +3304,8 @@ impl App {
         let room = |right: usize| usize::from(area.width).saturating_sub(right + 3);
         let name = format!(" {} ", self.model.full_name(c, t));
         let command_room = room(text_width(&status.content) + text_width(&name));
-        let summary = format!("{} $ {}", task.def.script, taskfile::summary(&task.text));
+        let source = if task.package.is_some() { "package.json" } else { &task.def.script };
+        let summary = format!("{source} $ {}", taskfile::summary(&task.text));
         let command = fit(&summary, command_room.saturating_sub(1), false);
         let title = vec![name.bold(), command.trim_end().to_owned().dark_gray(), " ".into()];
         let mut flags = Vec::new();

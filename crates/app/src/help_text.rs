@@ -59,6 +59,7 @@ pub const TOPICS: &[Topic] = &[
             "- a adds a script to the collection under the cursor: the Script field completes the scripts' paths with Tab, Ctrl+n and Ctrl+p choose. A script that doesn't exist yet is made, empty. The name is the script's unless given; the same script twice needs a name for the second.",
             "- Enter on a task opens its script, e sets its parameters, v its variables, n renames it, D takes it out of the collection; the script stays. J and K move tasks and collections.",
             "- y or :duplicate copies the task under the cursor, script, folder and variables, into the same collection, right after it, as dev 2; on a collection, the collection with all its tasks. e changes the copy, n renames it.",
+            "- The Package field of a collection's form (e) chooses scripts of the package.json in its directory: Enter lists them, Space chooses, Enter takes. Each chosen one is a task of the collection, after its items, marked n, run as npm run name, or with pnpm, yarn or bun if its lock file is there. It follows the file: a script gone from it shows not in package.json. It runs in the collection's directory with its variables; e on it opens the collection's form, D unchooses it.",
             "- On the command line a task is collection/item, as in :run web/dev. The item's name alone does if no other collection has one of that name.",
         ],
     ),

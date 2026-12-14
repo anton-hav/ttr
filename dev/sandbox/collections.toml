@@ -94,3 +94,8 @@ script = "powershell/hello.ps1"
 
 [[collection.item]]
 script = "powershell/fails.ps1"
+
+[[collection]]
+name = "package.json"
+dir = "frontend"
+package = ["hello", "count", "fails"]

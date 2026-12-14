@@ -1,9 +1,12 @@
 //! The collections as ttr holds them while it runs: their items, each with its run. The files
 //! are read again often, so rows are found by name, not kept by index.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
-use ttr_core::{CollectionDef, Collections, Exit, ItemDef, Output, ScriptDir};
+use ttr_core::{CollectionDef, Collections, Exit, ItemDef, Output, ScriptDir, resolve_dir};
 
 /// How a task's last run went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +78,8 @@ pub struct Task {
     pub ran_in: Option<String>,
     /// Run it again once the stop ends it.
     pub restart: bool,
+    /// The script of the collection's `package.json` it runs, if it is one of those, not an item.
+    pub package: Option<String>,
 }
 
 impl Task {
@@ -95,15 +100,25 @@ impl Task {
             left: 0,
             ran_in: None,
             restart: false,
+            package: None,
         }
+    }
+
+    /// A task for a script of `package.json`, named `name`.
+    pub fn package(script: &str, name: String, max_lines: usize) -> Self {
+        let def = ItemDef { name, ..ItemDef::default() };
+        Self { package: Some(script.to_owned()), ..Self::new(def, max_lines) }
     }
 
     pub fn name(&self) -> &str {
         self.def.name()
     }
 
-    /// Reads the script again.
+    /// Reads the script again; a `package.json` script is read by [`Model::read_packages`].
     pub fn read(&mut self, scripts: &ScriptDir) {
+        if self.package.is_some() {
+            return;
+        }
         match scripts.read(&self.def.script) {
             Ok(text) => (self.text, self.missing) = (text, false),
             Err(_) => (self.text, self.missing) = (String::new(), true),
@@ -119,7 +134,8 @@ impl Task {
         let def = std::mem::take(&mut self.def);
         let text = std::mem::take(&mut self.text);
         let missing = self.missing;
-        *self = Task { def, text, missing, ..old };
+        let package = self.package.take();
+        *self = Task { def, text, missing, package, ..old };
     }
 }
 
@@ -199,7 +215,12 @@ impl Model {
                 .collections
                 .iter()
                 .map(|c| CollectionDef {
-                    items: c.tasks.iter().map(|t| t.def.clone()).collect(),
+                    items: c
+                        .tasks
+                        .iter()
+                        .filter(|t| t.package.is_none())
+                        .map(|t| t.def.clone())
+                        .collect(),
                     ..c.def.clone()
                 })
                 .collect(),
@@ -212,6 +233,38 @@ impl Model {
             for task in &mut collection.tasks {
                 task.read(scripts);
             }
+        }
+    }
+
+    /// Makes the tasks of each collection's chosen `package.json` scripts follow the file in its
+    /// folder, against `base`: after the items, in the order chosen, each keeping its run. A
+    /// script no longer chosen goes, unless it runs; one gone from the file is marked missing.
+    pub fn read_packages(&mut self, base: &Path, max_lines: usize) {
+        for collection in &mut self.collections {
+            let dir = resolve_dir(&collection.def.dir, base);
+            let found = if collection.def.package.is_empty() {
+                Vec::new()
+            } else {
+                crate::package::scripts(&dir)
+            };
+            let (mut old, items): (Vec<Task>, Vec<Task>) = std::mem::take(&mut collection.tasks)
+                .into_iter()
+                .partition(|t| t.package.is_some());
+            collection.tasks = items;
+            for script in &collection.def.package {
+                // An item of the same name keeps it.
+                let taken = collection.tasks.iter().any(|t| t.name() == script);
+                let name = if taken { format!("{script} (package.json)") } else { script.clone() };
+                let mut task = match old.iter().position(|t| t.package.as_ref() == Some(script)) {
+                    Some(i) => old.remove(i),
+                    None => Task::package(script, name.clone(), max_lines),
+                };
+                task.def.name = name;
+                task.text = crate::package::command(&dir, script);
+                task.missing = !found.iter().any(|(name, _)| name == script);
+                collection.tasks.push(task);
+            }
+            collection.tasks.extend(old.into_iter().filter(|t| t.status.is_running()));
         }
     }
 
