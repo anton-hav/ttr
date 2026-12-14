@@ -43,6 +43,7 @@ pub const TOPICS: &[Topic] = &[
         &[
             "Scripts are .sh and .ps1 files in the scripts folder of ttr's directory, in folders of your choosing: web/dev.sh, win/build.ps1. They know nothing of collections: one script may be in many collections, or in none. They are plain files, fine to edit, copy and version outside of ttr; the folder is read again every two seconds.",
             "- In the Files window: Enter or e opens a script in the editor, a makes one next to the selected one and A at the top, a name ending in / makes a folder. n renames, D deletes, c adds the script to a collection. 2× says how many tasks run it.",
+            "- y in Files copies the script under the cursor: it asks for the copy's name, in the same folder, and keeps the extension unless one is given.",
             "- Renaming a script or a folder in ttr changes the collections that run it too, and the # include: lines of the scripts that include it. Deleting a script leaves its tasks, marked no script.",
             "- :new web/dev makes a script, :new win/build.ps1 a PowerShell one, :edit web/dev opens one, Space F finds one. A path without an extension is the .sh script's.",
             "The whole file goes to the shell, sh -c by default, so a script can have many lines, variables, if and for. On Windows that is the sh of Git for Windows, if Git is installed. Without it, scripts go to cmd /C, which takes one line: the lines run one after another, each only if the one before succeeded, and $NAME or ${NAME} becomes cmd's %NAME%.",
@@ -57,6 +58,7 @@ pub const TOPICS: &[Topic] = &[
             "- A adds a collection, e sets its parameters, v its variables, n renames it, D deletes it; its scripts stay.",
             "- a adds a script to the collection under the cursor: the Script field completes the scripts' paths with Tab, Ctrl+n and Ctrl+p choose. A script that doesn't exist yet is made, empty. The name is the script's unless given; the same script twice needs a name for the second.",
             "- Enter on a task opens its script, e sets its parameters, v its variables, n renames it, D takes it out of the collection; the script stays. J and K move tasks and collections.",
+            "- y or :duplicate copies the task under the cursor, script, folder and variables, into the same collection, right after it, as dev 2; on a collection, the collection with all its tasks. e changes the copy, n renames it.",
             "- On the command line a task is collection/item, as in :run web/dev. The item's name alone does if no other collection has one of that name.",
         ],
     ),

@@ -106,6 +106,8 @@ enum PromptFor {
     /// A new script in this folder.
     NewScript(String),
     RenameScript(String),
+    /// A copy of this script.
+    DuplicateScript(String),
     Rename(Key),
 }
 
@@ -908,6 +910,90 @@ impl App {
         };
         self.select(&key);
         self.save_collections();
+    }
+
+    /// `y`, `:duplicate`: a copy of what is under the cursor. A task's copy goes after it, a
+    /// collection's after it, with a number after the name; a script's asks for a name.
+    fn duplicate(&mut self) {
+        if self.focus == Pane::Files {
+            let Some(entry) = self.files.selected().cloned() else {
+                return self.error("no script here".into());
+            };
+            if entry.is_dir {
+                return self.error("a folder can't be copied, only its scripts".into());
+            }
+            let name = format!("{} copy", scripts::stem(&entry.path));
+            self.mode = Mode::Prompt(PromptFor::DuplicateScript(entry.path), TextInput::new(name));
+            return;
+        }
+        let max_lines = self.settings.max_lines;
+        let key = match self.selected() {
+            Some(Row::Task(c, t)) => {
+                let collection = &self.model.collections[c];
+                let def = collection.tasks[t].def.clone();
+                let taken: Vec<&str> = collection.tasks.iter().map(Task::name).collect();
+                let name = numbered(def.name(), &taken);
+                let mut task = Task::new(ItemDef { name: name.clone(), ..def }, max_lines);
+                task.read(&self.scripts);
+                self.model.collections[c].tasks.insert(t + 1, task);
+                Key::Task(self.model.collections[c].name().to_owned(), name)
+            }
+            Some(Row::Collection(c)) => {
+                let taken: Vec<&str> = self.model.collections.iter().map(|c| c.name()).collect();
+                let source = &self.model.collections[c];
+                let name = numbered(source.name(), &taken);
+                let tasks = source
+                    .tasks
+                    .iter()
+                    .map(|task| {
+                        let mut copy = Task::new(task.def.clone(), max_lines);
+                        copy.read(&self.scripts);
+                        copy
+                    })
+                    .collect();
+                let def = CollectionDef { name: name.clone(), ..source.def.clone() };
+                self.model.collections.insert(c + 1, Collection { def, tasks, open: true });
+                Key::Collection(name)
+            }
+            None => return self.error("nothing here to copy".into()),
+        };
+        self.save_collections();
+        self.select(&key);
+        let name = match &key {
+            Key::Task(collection, name) => format!("{collection}/{name}"),
+            Key::Collection(name) => name.clone(),
+        };
+        self.info(format!("made a copy, {name}: e changes it, n renames it"));
+    }
+
+    /// A copy of a script as `name`, in the same folder, with the same extension unless given.
+    fn duplicate_script(&mut self, path: &str, name: &str) {
+        self.save_editor();
+        let text = match self.scripts.read(path) {
+            Ok(text) => text,
+            Err(e) => return self.error(e),
+        };
+        let name = name.trim();
+        if name.ends_with('/') {
+            return self.error("a script's copy needs a script's name".into());
+        }
+        let extension = path.rsplit_once('.').map_or("", |(_, e)| e);
+        let name = if name.contains('.') || extension.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{name}.{extension}")
+        };
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let copy = match self.scripts.create(folder, &name) {
+            Ok(copy) => copy,
+            Err(e) => return self.error(e),
+        };
+        if let Err(e) = self.scripts.write(&copy, &text) {
+            return self.error(e);
+        }
+        self.files.scan(&self.scripts);
+        self.files.select(&copy);
+        self.info(format!("copied {path} to {copy}: c adds it to a collection"));
     }
 
     fn find(&mut self) {
@@ -2242,6 +2328,11 @@ impl App {
                 Pane::Editor => false,
                 _ => task.is_some(),
             },
+            "duplicate" => match self.focus {
+                Pane::Files => self.files.selected().is_some_and(|e| !e.is_dir),
+                Pane::Editor => false,
+                _ => task.is_some(),
+            },
             "rename" | "delete" => match self.focus {
                 Pane::Files => self.files.selected().is_some(),
                 Pane::Editor => false,
@@ -2331,6 +2422,7 @@ impl App {
                     match purpose {
                         PromptFor::NewScript(folder) => self.new_script(&folder, &value),
                         PromptFor::RenameScript(path) => self.rename_script(&path, &value),
+                        PromptFor::DuplicateScript(path) => self.duplicate_script(&path, &value),
                         PromptFor::Rename(key) => self.rename(key, &value),
                     }
                     return;
@@ -2509,6 +2601,7 @@ impl App {
             KeyCode::Char('a') => self.add_item(""),
             KeyCode::Char('A') => self.collection_form(None, ""),
             KeyCode::Char('n') => self.start_rename(""),
+            KeyCode::Char('y') => self.duplicate(),
             KeyCode::Char('D') => self.ask_delete(),
             KeyCode::Char('J') => self.move_row(1),
             KeyCode::Char('K') => self.move_row(-1),
@@ -2552,6 +2645,7 @@ impl App {
             }
             KeyCode::Char('c') => self.add_to_collection(),
             KeyCode::Char('n') => self.start_rename(""),
+            KeyCode::Char('y') => self.duplicate(),
             KeyCode::Char('D') => self.ask_delete(),
             _ => {}
         }
@@ -2772,6 +2866,7 @@ impl App {
             "saveas!" => self.save_as(arg, true),
             "rename" => self.start_rename(arg),
             "delete" => self.ask_delete(),
+            "duplicate" => self.duplicate(),
             "find" => self.find(),
             "findfile" => self.find_file(),
             "clear" => self.clear_output(),
@@ -3291,6 +3386,9 @@ impl App {
             Mode::Prompt(PromptFor::RenameScript(path), input) => {
                 return prompt(frame, format!(" Rename {path} to: "), input);
             }
+            Mode::Prompt(PromptFor::DuplicateScript(path), input) => {
+                return prompt(frame, format!(" Copy {path} as: "), input);
+            }
             Mode::Prompt(PromptFor::Rename(_), input) => {
                 return prompt(frame, " Rename to: ".into(), input);
             }
@@ -3508,6 +3606,15 @@ fn block_at(text: &str, at: usize) -> Option<(usize, usize)> {
     }
     let end = lines[last].0 + lines[last].1.trim_end_matches(['\n', '\r']).len();
     Some((lines[first].0, end))
+}
+
+/// `name 2`, or the next number not taken; a name ending in a number goes on from it.
+fn numbered(name: &str, taken: &[&str]) -> String {
+    let base = match name.rsplit_once(' ') {
+        Some((base, n)) if !base.is_empty() && n.parse::<u32>().is_ok() => base,
+        _ => name,
+    };
+    (2..).map(|n| format!("{base} {n}")).find(|c| !taken.contains(&c.as_str())).expect("a number")
 }
 
 /// A marker line of a run with includes: notes how the part went, and says it in the output.
