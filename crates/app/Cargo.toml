@@ -1,0 +1,29 @@
+[package]
+name = "ttr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Terminal task runner: collections of commands, run in parallel, output in one place"
+
+[package.metadata.wix]
+upgrade-guid = "064E3F04-0685-479F-AF11-F180AB96B1BA"
+path-guid = "950F6849-478C-49EE-9F1D-F352DB782B29"
+license = false
+eula = false
+
+[dependencies]
+ttr-core.workspace = true
+ttr-ui.workspace = true
+color-eyre.workspace = true
+ratatui.workspace = true
+clap = { version = "4.6.10", features = ["derive"] }
+unicode-width.workspace = true
+serde_json = "1.0.154"
+serde.workspace = true
+toml.workspace = true
+directories = "6.0.0"
+
+[dev-dependencies]
+tempfile.workspace = true

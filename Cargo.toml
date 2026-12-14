@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Anton Havrilenia"]
+# The code and the releases: dist builds the installers' URLs from this.
+repository = "https://github.com/anton-hav/ttr"
+
+[workspace.dependencies]
+ttr-core = { path = "crates/core" }
+ttr-ui = { path = "crates/ui" }
+
+color-eyre = "0.6.5"
+ratatui = "0.30.2"
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+toml = "1.1.8"
+unicode-width = "0.2.3"
+tempfile = "3.27.0"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"

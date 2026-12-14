@@ -1,0 +1,87 @@
+# The sandbox collections. sandbox.sh copies this file and scripts/ to .state/ (git-ignored),
+# which ttr uses through TTR_DIR. Every script only prints and sleeps.
+
+[[collection]]
+name = "web"
+env = { NODE_ENV = "development" }
+
+[[collection.item]]
+script = "web/api.sh"
+dir = "api"
+env = { APP_ENV = "sandbox", PORT = "8080" }
+
+[[collection.item]]
+script = "web/build.sh"
+
+[[collection.item]]
+script = "web/dev.sh"
+dir = "frontend"
+env = { PORT = "5173" }
+
+[[collection]]
+name = "checks"
+
+[[collection.item]]
+script = "checks/countdown.sh"
+
+[[collection.item]]
+script = "checks/multi-step.sh"
+
+[[collection.item]]
+script = "checks/quick.sh"
+
+[[collection.item]]
+script = "checks/tests (fail).sh"
+
+[[collection]]
+name = "output"
+
+[[collection.item]]
+script = "output/colors.sh"
+
+[[collection.item]]
+script = "output/env.sh"
+dir = "api"
+env = { GREETING = "hi from the task's env" }
+
+[[collection.item]]
+script = "output/long line.sh"
+
+[[collection.item]]
+script = "output/progress.sh"
+
+[[collection]]
+name = "params"
+dir = "frontend"
+env = { LEVEL = "collection", FROM_COLL = "yes" }
+
+[[collection.item]]
+script = "params/show.sh"
+name = "collection level"
+
+[[collection.item]]
+script = "params/show.sh"
+name = "item level"
+dir = "../api"
+env = { LEVEL = "item", FROM_ITEM = "yes" }
+
+[[collection]]
+name = "edge cases"
+
+[[collection.item]]
+script = "edge cases/children.sh"
+
+[[collection.item]]
+script = "edge cases/flood.sh"
+
+[[collection.item]]
+script = "edge cases/missing folder.sh"
+
+[[collection.item]]
+script = "edge cases/stubborn.sh"
+
+[[collection.item]]
+script = "edge cases/unknown command.sh"
+
+[[collection.item]]
+script = "edge cases/include fails.sh"
