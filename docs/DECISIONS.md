@@ -52,5 +52,8 @@ otherwise undo by accident. What is planned is in the GitHub issues.
 - Completion is a popup at the cursor with a detail per item (as tbd's columns), plus the chosen
   item dimmed in the line.
 - The status badge is the mode (NORMAL, INSERT, VISUAL...); the focused window is the cyan border.
+- Frames go through `terminal::Calm`, a backend that writes only what changed: ratatui re-shows
+  and re-places the cursor after every frame, which restarts its blink in most terminals. The
+  cursor is touched only when it changes or cells were drawn, inside a synchronized update.
 - The layout is fixed (Tasks over Files, editor over output); only sizes change, kept in
   `layout.toml`.

@@ -6,6 +6,8 @@
   `# include:`, `# dir:` and `# env:` as in `.sh` ones and a status for each included part. The
   editor completes PowerShell's commands, a command's parameters after `-`, and variables after
   `$` and `$env:`. The `powershell` setting picks the program.
+- The cursor no longer flickers: frames write only what changed, and the cursor is left alone
+  unless it moves. An idle ttr writes nothing to the terminal.
 
 ## v0.1.0
 

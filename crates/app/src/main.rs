@@ -10,6 +10,7 @@ mod keymap;
 mod layout;
 mod model;
 mod powershell;
+mod terminal;
 mod view;
 
 use std::{
@@ -166,7 +167,10 @@ fn main() -> Result<()> {
     let base = std::env::current_dir().wrap_err("the current folder")?;
     let (tx, rx) = mpsc::channel();
     let app = App::new(settings, place, base, tx.clone(), notice);
-    let mut terminal = ratatui::init();
+    // ratatui::init sets the terminal up and restores it on a panic; the frames go through Calm.
+    drop(ratatui::init());
+    let backend = terminal::Calm::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()));
+    let mut terminal = ratatui::Terminal::new(backend)?;
     let enhanced = enable_terminal_features();
     spawn_terminal_reader(tx);
     let result = app.run(&mut terminal, rx);

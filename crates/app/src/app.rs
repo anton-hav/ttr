@@ -4,13 +4,15 @@
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
+    io::Stdout,
     path::PathBuf,
     sync::{Arc, mpsc},
     time::{Duration, Instant, SystemTime},
 };
 
 use ratatui::{
-    DefaultTerminal, Frame,
+    Frame, Terminal,
+    backend::CrosstermBackend,
     crossterm::event::{
         Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
         MouseEventKind,
@@ -43,6 +45,7 @@ use crate::{
     layout::{Change, Divider, MIN, MIN_LEFT, Sizes},
     model::{Collection, Key, Model, Part, PartStatus, Row, Status, Task},
     powershell::Catalog,
+    terminal::Calm,
     view::{self, Marks, Selection, SelectionKind, Shape},
 };
 
@@ -303,7 +306,7 @@ impl App {
 
     pub fn run(
         mut self,
-        terminal: &mut DefaultTerminal,
+        terminal: &mut Terminal<Calm<CrosstermBackend<Stdout>>>,
         events: mpsc::Receiver<AppEvent>,
     ) -> color_eyre::Result<()> {
         loop {
