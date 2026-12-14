@@ -97,6 +97,8 @@ pub fn spawn(run: u64, spec: Spec, notify: Notify) -> std::io::Result<u32> {
     own_group(&mut command);
     let mut child = command.spawn()?;
     let pid = child.id();
+    #[cfg(windows)]
+    job::add(&child);
     let readers = [
         child.stdout.take().map(|out| read_to_end(run, out, notify.clone())),
         child.stderr.take().map(|err| read_to_end(run, err, notify.clone())),
@@ -108,6 +110,8 @@ pub fn spawn(run: u64, spec: Spec, notify: Notify) -> std::io::Result<u32> {
         for reader in readers.into_iter().flatten() {
             let _ = reader.join();
         }
+        #[cfg(windows)]
+        job::forget(pid);
         notify(RunEvent::Exited { run, exit });
     });
     Ok(pid)
@@ -193,14 +197,66 @@ pub fn stop(pid: u32, kill: bool) {
     #[cfg(windows)]
     {
         // Windows has no polite stop for a console program it doesn't share a console with:
-        // the tree goes either way.
+        // the tree goes either way. The job has all of it; without one, taskkill goes by
+        // parents, and misses what Git's sh started, as its exec leaves no parent behind.
         let _ = kill;
-        let _ = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        if !job::end(pid) {
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
+/// A job object for each run on Windows: what a process starts is in its job too, so the job
+/// ends all of it, as a process group does on Unix.
+#[cfg(windows)]
+mod job {
+    use std::{collections::BTreeMap, os::windows::io::AsRawHandle, process::Child, sync::Mutex};
+
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject},
+    };
+
+    /// The jobs of the runs, by their processes' ids; a handle as a number, to be `Send`.
+    static JOBS: Mutex<BTreeMap<u32, usize>> = Mutex::new(BTreeMap::new());
+
+    /// Puts the process in a job of its own. Without one, stopping goes by parents.
+    pub fn add(child: &Child) {
+        // SAFETY: the handles are valid: the child's is open while `child` is, and the job's
+        // is checked; the job's is closed only by `forget`, or here if it can't be used.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return;
+            }
+            if AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) == 0 {
+                CloseHandle(job);
+                return;
+            }
+            JOBS.lock().unwrap_or_else(|e| e.into_inner()).insert(child.id(), job as usize);
+        }
+    }
+
+    /// Ends every process in the run's job; false if it has none.
+    pub fn end(pid: u32) -> bool {
+        let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: a job in the map is open; `forget` takes it out under the same lock.
+        jobs.get(&pid).is_some_and(|&job| unsafe { TerminateJobObject(job as HANDLE, 1) != 0 })
+    }
+
+    /// Lets the job go when the run is over; what it left running goes on.
+    pub fn forget(pid: u32) {
+        if let Some(job) = JOBS.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid) {
+            // SAFETY: the handle was open, and is out of the map now.
+            unsafe {
+                CloseHandle(job as HANDLE);
+            }
+        }
     }
 }
 
@@ -325,49 +381,5 @@ mod tests {
             #[cfg(unix)]
             assert_eq!(exit, Exit::Signal(libc::SIGTERM), "{command}");
         }
-    }
-}
-
-#[cfg(all(test, windows))]
-mod diagnose {
-    use super::*;
-
-    fn tree() -> String {
-        let out = Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'sh|sleep|bash|ttr' } | Format-Table ProcessId,ParentProcessId,Name,ExecutablePath -AutoSize | Out-String -Width 300",
-            ])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
-
-    #[test]
-    fn what_taskkill_does() {
-        let shell = crate::Settings::default().shell();
-        let dir = tempfile::tempdir().unwrap();
-        let mut command = Command::new(&shell[0]);
-        command.args(&shell[1..]).arg("echo started; sleep 30").current_dir(dir.path());
-        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        own_group(&mut command);
-        let mut child = command.spawn().unwrap();
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        let before = tree();
-        let out = Command::new("taskkill")
-            .args(["/PID", &child.id().to_string(), "/T", "/F"])
-            .output()
-            .unwrap();
-        std::thread::sleep(std::time::Duration::from_secs(1));
-        let after = tree();
-        let status = child.try_wait();
-        panic!(
-            "shell {shell:?} pid {}\nBEFORE\n{before}\nTASKKILL {}\n{}\n{}\nAFTER\n{after}\nSTATUS {status:?}",
-            child.id(),
-            out.status,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
-        );
     }
 }
