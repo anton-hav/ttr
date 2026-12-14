@@ -211,7 +211,8 @@ pub fn shell_command(parts: &[Part], cmd: bool) -> String {
         let commands = parts.iter().flat_map(|part| {
             part.text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
         });
-        return commands.collect::<Vec<_>>().join(" && ");
+        // No space before &&: cmd's echo would print it.
+        return commands.collect::<Vec<_>>().join("&& ");
     }
     let [one] = parts else {
         return assemble(parts);
@@ -334,7 +335,7 @@ mod tests {
         let one = [part("a.sh", "# x\nls\n")];
         assert_eq!(shell_command(&one, false), "# x\nls\n");
         let two = [part("b.sh", "cd x\n"), part("a.sh", "# x\nnpm i\n\nnpm run dev\n")];
-        assert_eq!(shell_command(&two, true), "cd x && npm i && npm run dev");
+        assert_eq!(shell_command(&two, true), "cd x&& npm i&& npm run dev");
     }
 
     #[cfg(unix)]
