@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v0.2.1
+
+Released 2026-12-14. Windows: scripts in `cmd` again, and stopping that works.
 
 ### Changed
 
