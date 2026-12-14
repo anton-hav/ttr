@@ -14,7 +14,8 @@ dev/sandbox/sandbox.sh reset    # put the samples back after changing them in tt
 ttr starts in `dev/sandbox` with `TTR_DIR=dev/sandbox/.state` (git-ignored; `scripts/` and
 `collections.toml` are copied there on the first run), so what you add, edit or delete in ttr
 changes only the copy. Tasks without a directory run in `dev/sandbox`, and `frontend` / `api` are
-relative to it. Linux, or Git Bash / WSL on Windows: the scripts are `sh`.
+relative to it. Linux, or Git Bash / WSL on Windows: the scripts are `sh`, except the `.ps1` ones,
+which need PowerShell (`pwsh`).
 
 ## What to try
 
@@ -37,6 +38,8 @@ relative to it. Linux, or Git Bash / WSL on Windows: the scripts are `sh`.
 | edge cases | missing folder | the script's own `# dir:` doesn't exist: ✗ can't start |
 | edge cases | stubborn | ignores SIGTERM: killed after `stop_timeout_secs`, or by a second `s` |
 | edge cases | unknown command | ✗ exit 127 from the shell |
+| powershell | hello | a `.ps1` script, if PowerShell is installed: includes `powershell/setup`, its variable and function |
+| powershell | fails | ✗ exit 3 from the last program it ran |
 
 Some things to check:
 

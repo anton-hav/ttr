@@ -9,6 +9,7 @@ mod help_text;
 mod keymap;
 mod layout;
 mod model;
+mod powershell;
 mod view;
 
 use std::{

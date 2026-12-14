@@ -41,11 +41,12 @@ pub const TOPICS: &[Topic] = &[
         "scripts",
         "Scripts",
         &[
-            "Scripts are .sh files in the scripts folder of ttr's directory, in folders of your choosing: web/dev.sh. They know nothing of collections: one script may be in many collections, or in none. They are plain files, fine to edit, copy and version outside of ttr; the folder is read again every two seconds.",
+            "Scripts are .sh and .ps1 files in the scripts folder of ttr's directory, in folders of your choosing: web/dev.sh, win/build.ps1. They know nothing of collections: one script may be in many collections, or in none. They are plain files, fine to edit, copy and version outside of ttr; the folder is read again every two seconds.",
             "- In the Files window: Enter or e opens a script in the editor, a makes one next to the selected one and A at the top, a name ending in / makes a folder. n renames, D deletes, c adds the script to a collection. 2× says how many tasks run it.",
             "- Renaming a script or a folder in ttr changes the collections that run it too, and the # include: lines of the scripts that include it. Deleting a script leaves its tasks, marked no script.",
-            "- :new web/dev makes a script, :edit web/dev opens one, Space F finds one.",
+            "- :new web/dev makes a script, :new win/build.ps1 a PowerShell one, :edit web/dev opens one, Space F finds one. A path without an extension is the .sh script's.",
             "The whole file goes to the shell, sh -c by default, so a script can have many lines, variables, if and for. On Windows, where cmd /C takes one line, the lines run one after another, each only if the one before succeeded.",
+            "A .ps1 script runs in PowerShell: pwsh, or Windows PowerShell where pwsh isn't installed, on Linux too. It has the same # include:, # dir: and # env: lines, and fails if it throws or if the last program it ran exited with an error. Its colors stay while force_color is on.",
         ],
     ),
     topic(
@@ -79,6 +80,7 @@ pub const TOPICS: &[Topic] = &[
             "# include: common/setup at the top of a script runs that script first, as part of the same run. In the editor the path completes as you type (:help editor). A script may include several, and those may include others: each runs once, before the scripts that need it.",
             "The included parts run in the same shell, so what they set, such as variables, a cd or functions, is there for the rest. return ends a part early, and its code is the part's status; exit ends the whole run.",
             "Each part has a status of its own: a line above the output says how each went, ✓ ✗ or running, with its time, and the output has a heading where each part starts. A part that fails stops the run, with its code, and the rest doesn't run. On Windows with cmd the parts just run one after another.",
+            "A .ps1 script includes .ps1 scripts: # include: lib/setup there means lib/setup.ps1. Each part is dot-sourced, so its variables and functions are there for the rest, and return ends it; a part fails if it throws or if the last program it ran exited with an error.",
         ],
     ),
     topic(
@@ -95,6 +97,7 @@ pub const TOPICS: &[Topic] = &[
             "- After $ or ${: the variables the script and its includes set, those of the collections and tasks that run it, and those of the environment.",
             "- The arguments of tools it knows: the scripts of package.json after npm run, pnpm run, yarn or bun run, the targets of the Makefile after make, and the subcommands of npm, cargo, git, docker and docker compose. package.json and the Makefile are read in the folder the script runs in: that of the first task running it, else the script's own # dir:.",
             "- Other arguments: files and folders, against that folder; after cd, folders only.",
+            "In a .ps1 script, PowerShell's instead, case aside: its cmdlets, functions and aliases, as Get-Command lists them, where a command goes; the parameters of a command after -; the variables of the script after $, and the environment's after $env:. ttr asks PowerShell for them in the background when first needed; until then, or without PowerShell, it knows the common ones.",
             "Ctrl+z takes back the last change, in insert mode the whole of what was typed, and Ctrl+y brings it back; u and Ctrl+r do the same as in vim. :revert or Space s u takes back every change since the script was opened. Saved changes can be taken back too: the history is in the editor, and what it goes back to is saved again.",
             "It saves itself a second after the typing stops, and on Ctrl+s, :write, a run and closing. Space r in the editor saves and runs the task that runs the script: the one under the cursor, or the only one. Ctrl+h goes to the tasks and Ctrl+j to the output, without closing it; :close or Space s c closes the tab.",
         ],
@@ -152,7 +155,7 @@ pub const TOPICS: &[Topic] = &[
             "- :datadir says where it is, and :datadir path moves the files there and keeps them there from now on. ttr --data-dir does the same from a shell.",
             "- TTR_DIR, if set, decides instead, for that shell only: handy for a sandbox or a project's own scripts.",
             "- What older versions kept is brought over on start: the tasks folder becomes scripts and collections, with the # dir: and # env: lines going to the items, and collections.toml of the config folder too.",
-            "config.toml has the settings. max_lines (20000): the output kept per task. force_color (true). stop_timeout_secs (5). shell: the program and arguments the script goes to, by default [\"sh\", \"-c\"], or [\"cmd\", \"/C\"] on Windows; [\"bash\", \"-c\"] lets the scripts use bash. tasks_width (36).",
+            "config.toml has the settings. max_lines (20000): the output kept per task. force_color (true). stop_timeout_secs (5). shell: the program and arguments the script goes to, by default [\"sh\", \"-c\"], or [\"cmd\", \"/C\"] on Windows; [\"bash\", \"-c\"] lets the scripts use bash. powershell: what runs .ps1 scripts, before -EncodedCommand, by default [\"pwsh\", \"-NoProfile\", \"-NonInteractive\"], or powershell instead of pwsh on Windows without it. tasks_width (36).",
         ],
     ),
 ];

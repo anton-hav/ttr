@@ -10,18 +10,19 @@
 //! The comments before the first command are the header. `# include:` runs another script first,
 //! in the same shell, so what it sets is there for the rest; `# dir:` and `# env:` are the
 //! script's own settings, which a collection and its item override. Any other comment is just a
-//! comment.
+//! comment. A `.ps1` script has the same header, and runs in PowerShell; it includes `.ps1`
+//! scripts only, as a `.sh` one includes `.sh` ones.
 
 use std::collections::BTreeMap;
 
-use crate::scripts::{self, ScriptDir};
+use crate::scripts::{self, ScriptDir, Shell};
 
 /// What the header of a script says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Header {
     pub dir: String,
     pub env: BTreeMap<String, String>,
-    /// Scripts to run first, in order, as written.
+    /// Scripts to run first, in order, as written: [`include_target`] gives their paths.
     pub includes: Vec<String>,
 }
 
@@ -57,7 +58,7 @@ pub fn parse(text: &str) -> Header {
             }
             Some(("include", path)) => {
                 if let Some(path) = path.split_whitespace().next() {
-                    header.includes.push(scripts::with_extension(path));
+                    header.includes.push(path.to_owned());
                 }
             }
             _ => {}
@@ -76,10 +77,16 @@ pub fn without_settings(text: &str) -> String {
         .collect()
 }
 
-/// The text with its `# include:` lines following a script, or a folder, renamed from `from` to
-/// `to` (paths with the extension for a script); `None` if none of them names it. A path written
-/// without the extension stays so.
-pub fn rename_includes(text: &str, from: &str, to: &str) -> Option<String> {
+/// The script an include names, as written in `script`: without an extension, one of the same
+/// kind as `script`.
+pub fn include_target(include: &str, script: &str) -> String {
+    scripts::with_extension_of(include, Shell::of(script))
+}
+
+/// The text of a `shell` script with its `# include:` lines following a script, or a folder,
+/// renamed from `from` to `to` (paths with the extension for a script); `None` if none of them
+/// names it. A path written without the extension stays so.
+pub fn rename_includes(text: &str, shell: Shell, from: &str, to: &str) -> Option<String> {
     let header = header_lines(text).count();
     let mut changed = false;
     let renamed: String = text
@@ -89,7 +96,7 @@ pub fn rename_includes(text: &str, from: &str, to: &str) -> Option<String> {
             let Some(value) = include_path(line).filter(|_| i < header) else {
                 return line.to_owned();
             };
-            let full = scripts::with_extension(value);
+            let full = scripts::with_extension_of(value, shell);
             let new = if full == from {
                 to.to_owned()
             } else if let Some(rest) = full.strip_prefix(&format!("{from}/")) {
@@ -97,8 +104,8 @@ pub fn rename_includes(text: &str, from: &str, to: &str) -> Option<String> {
             } else {
                 return line.to_owned();
             };
-            let extension = format!(".{}", scripts::EXTENSION);
-            let new = if value.ends_with(&extension) {
+            let extension = format!(".{}", shell.extension());
+            let new = if scripts::is_script(value) {
                 new
             } else {
                 new.strip_suffix(&extension).unwrap_or(&new).to_owned()
@@ -171,6 +178,14 @@ fn add_part(
     let text = scripts.read(script)?;
     stack.push(script.to_owned());
     for include in parse(&text).includes {
+        let include = include_target(&include, script);
+        if Shell::of(&include) != Shell::of(script) {
+            return Err(format!(
+                "{script} can't include {include}: {} and {} run apart",
+                Shell::of(script).name(),
+                Shell::of(&include).name()
+            ));
+        }
         add_part(scripts, &include, parts, stack)
             .map_err(|e| format!("{e} (included by {script})"))?;
     }
@@ -202,12 +217,25 @@ impl Marker {
     }
 }
 
+/// What a run's command is written for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialect {
+    Sh,
+    /// `cmd /C`, which takes one line.
+    Cmd,
+    PowerShell,
+}
+
 /// What the shell gets. One part goes as it is. With includes, for `sh`: each included part runs
 /// in a function of the same shell, so `return` ends it and what it sets stays; marker lines say
 /// where each part starts and how it ended, and a failure ends the run with its code. For
-/// `cmd /C`, which takes one line: every command, joined by `&&`.
-pub fn shell_command(parts: &[Part], cmd: bool) -> String {
-    if cmd {
+/// `cmd /C`, which takes one line: every command, joined by `&&`. For PowerShell: see
+/// [`powershell`].
+pub fn shell_command(parts: &[Part], dialect: Dialect) -> String {
+    if dialect == Dialect::PowerShell {
+        return powershell(parts);
+    }
+    if dialect == Dialect::Cmd {
         let commands = parts.iter().flat_map(|part| {
             part.text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
         });
@@ -241,6 +269,63 @@ fn assemble(parts: &[Part]) -> String {
     script
 }
 
+/// The run for PowerShell. Each part is a script block dot-sourced into the same scope, so
+/// `return` ends it and what it sets stays, its output going through `Out-Default` before the
+/// marker after it. A part fails if it throws, or if the last program it ran exited with an
+/// error; a failing part ends the run with its code. Output is UTF-8, and colored while
+/// `FORCE_COLOR` is set.
+fn powershell(parts: &[Part]) -> String {
+    let mut script = String::from(
+        "try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}\n\
+         if ($PSStyle -and $env:FORCE_COLOR) { $PSStyle.OutputRendering = 'Ansi' }\n",
+    );
+    let marks = parts.len() > 1;
+    if marks {
+        script.push_str(
+            "function __ttr_mark { [Console]::Out.WriteLine([string][char]30 + 'ttr ' + ($args -join ' ')) }\n",
+        );
+    }
+    let last = parts.len() - 1;
+    for (i, part) in parts.iter().enumerate() {
+        if marks {
+            script.push_str(&format!("__ttr_mark start {i}\n"));
+        }
+        script.push_str("$global:LASTEXITCODE = 0\n$__ttr_failed = $false\ntry {\n. {\n");
+        script.push_str(part.text.trim_end());
+        script.push_str(
+            "\n} | Out-Default\n} catch {\n$__ttr_failed = $true\n[Console]::Error.WriteLine(($_ | Out-String).TrimEnd())\n}\n\
+             $__ttr_status = if ($__ttr_failed) { 1 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 0 }\n",
+        );
+        if i == last {
+            script.push_str("exit $__ttr_status\n");
+        } else {
+            script.push_str(&format!(
+                "__ttr_mark end {i} $__ttr_status\nif ($__ttr_status -ne 0) {{ exit $__ttr_status }}\n"
+            ));
+        }
+    }
+    script
+}
+
+/// A PowerShell command as `-EncodedCommand` takes it: base64 of its UTF-16, so nothing in it
+/// needs quoting on any platform.
+pub fn encoded(command: &str) -> String {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = command.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(DIGITS[(n >> (18 - 6 * i)) as usize & 63]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 /// A new script with a command.
 pub fn render(command: &str) -> String {
     format!("{}\n", command.trim())
@@ -257,8 +342,11 @@ mod tests {
         assert_eq!(header.dir, "frontend");
         assert_eq!(header.env.len(), 1);
         assert_eq!(header.env["PORT"], "3000");
-        assert_eq!(header.includes, ["common/setup.sh", "b.sh"]);
-        assert_eq!(parse("# include: a # why\n").includes, ["a.sh"]);
+        assert_eq!(header.includes, ["common/setup", "b.sh"]);
+        assert_eq!(parse("# include: a # why\n").includes, ["a"]);
+        assert_eq!(include_target("common/setup", "web/dev.sh"), "common/setup.sh");
+        assert_eq!(include_target("common/setup", "web/dev.ps1"), "common/setup.ps1");
+        assert_eq!(include_target("lib.sh", "web/dev.ps1"), "lib.sh");
         assert_eq!(include_path("  # include: lib/x.sh  # note"), Some("lib/x.sh"));
         assert_eq!(include_path("# include:"), None);
         assert_eq!(include_path("# dir: x"), None);
@@ -275,21 +363,30 @@ mod tests {
     #[test]
     fn includes_follow_a_rename() {
         let text = "# include: web/dev\n#include:web/dev.sh\n# include: other\n# include: web/admin/x\necho\n# include: web/dev\n";
-        let renamed = rename_includes(text, "web/dev.sh", "site/serve.sh").unwrap();
+        let renamed = rename_includes(text, Shell::Sh, "web/dev.sh", "site/serve.sh").unwrap();
         assert_eq!(
             renamed,
             "# include: site/serve\n#include:site/serve.sh\n# include: other\n# include: web/admin/x\necho\n# include: web/dev\n"
         );
-        let moved = rename_includes(text, "web", "site").unwrap();
+        let moved = rename_includes(text, Shell::Sh, "web", "site").unwrap();
         assert!(moved.starts_with("# include: site/dev\n#include:site/dev.sh\n# include: other\n# include: site/admin/x\n"), "{moved}");
-        assert_eq!(rename_includes(text, "nothing.sh", "x.sh"), None);
+        assert_eq!(rename_includes(text, Shell::Sh, "nothing.sh", "x.sh"), None);
+        // In a .ps1 script, a path without the extension is a .ps1 script's.
+        assert_eq!(
+            rename_includes(text, Shell::PowerShell, "web/dev.sh", "x.sh").unwrap(),
+            "# include: web/dev\n#include:x.sh\n# include: other\n# include: web/admin/x\necho\n# include: web/dev\n"
+        );
+        assert_eq!(
+            rename_includes("# include: lib\n", Shell::PowerShell, "lib.ps1", "base.ps1").unwrap(),
+            "# include: base\n"
+        );
         let commented = "# include: web/dev # web/dev starts it\n";
         assert_eq!(
-            rename_includes(commented, "web/dev.sh", "x.sh").unwrap(),
+            rename_includes(commented, Shell::Sh, "web/dev.sh", "x.sh").unwrap(),
             "# include: x # web/dev starts it\n"
         );
         // A folder isn't a script of the same name's prefix.
-        assert_eq!(rename_includes("# include: webby/x\n", "web", "site"), None);
+        assert_eq!(rename_includes("# include: webby/x\n", Shell::Sh, "web", "site"), None);
     }
 
     #[test]
@@ -327,15 +424,23 @@ mod tests {
         assert!(parts(&scripts, "a.sh").unwrap_err().contains("includes itself"));
         scripts.write("c.sh", "# include: gone\n").unwrap();
         assert!(parts(&scripts, "a.sh").unwrap_err().contains("gone.sh"));
+        scripts.write("win.ps1", "Get-Date\n").unwrap();
+        scripts.write("w.ps1", "# include: win\n# include: c.sh\n").unwrap();
+        let error = parts(&scripts, "w.ps1").unwrap_err();
+        assert!(error.contains("w.ps1 can't include c.sh"), "{error}");
+        scripts.write("w.ps1", "# include: win\nls\n").unwrap();
+        let order: Vec<String> =
+            parts(&scripts, "w.ps1").unwrap().into_iter().map(|p| p.script).collect();
+        assert_eq!(order, ["win.ps1", "w.ps1"]);
     }
 
     #[test]
     fn one_part_goes_as_it_is_and_cmd_gets_one_line() {
         let part = |script: &str, text: &str| Part { script: script.into(), text: text.into() };
         let one = [part("a.sh", "# x\nls\n")];
-        assert_eq!(shell_command(&one, false), "# x\nls\n");
+        assert_eq!(shell_command(&one, Dialect::Sh), "# x\nls\n");
         let two = [part("b.sh", "cd x\n"), part("a.sh", "# x\nnpm i\n\nnpm run dev\n")];
-        assert_eq!(shell_command(&two, true), "cd x&& npm i&& npm run dev");
+        assert_eq!(shell_command(&two, Dialect::Cmd), "cd x&& npm i&& npm run dev");
     }
 
     #[cfg(unix)]
@@ -345,7 +450,7 @@ mod tests {
         let run = |parts: &[Part]| {
             let out = std::process::Command::new("sh")
                 .arg("-c")
-                .arg(shell_command(parts, false))
+                .arg(shell_command(parts, Dialect::Sh))
                 .output()
                 .unwrap();
             (String::from_utf8(out.stdout).unwrap(), out.status.code())
@@ -362,5 +467,65 @@ mod tests {
         assert_eq!(code, Some(3));
         // An empty include is fine.
         assert_eq!(run(&[part("empty.sh", "# nothing\n"), part("m.sh", "true\n")]).1, Some(0));
+    }
+
+    #[test]
+    fn encodes_for_powershell() {
+        // As [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(...)) gives.
+        assert_eq!(encoded(""), "");
+        assert_eq!(encoded("a"), "YQA=");
+        assert_eq!(encoded("ls"), "bABzAA==");
+        assert_eq!(encoded("dir"), "ZABpAHIA");
+        assert_eq!(encoded("é"), "6QA=");
+    }
+
+    /// PowerShell, if it is installed: `pwsh`, or Windows PowerShell.
+    fn powershell_program() -> Option<&'static str> {
+        ["pwsh", "powershell"].into_iter().find(|program| {
+            std::process::Command::new(program)
+                .args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"])
+                .output()
+                .is_ok_and(|out| out.status.success())
+        })
+    }
+
+    #[test]
+    fn powershell_parts_share_the_scope_and_report_how_they_ended() {
+        let Some(program) = powershell_program() else {
+            eprintln!("no PowerShell here: skipped");
+            return;
+        };
+        let part = |script: &str, text: &str| Part { script: script.into(), text: text.into() };
+        let run = |parts: &[Part]| {
+            let out = std::process::Command::new(program)
+                .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
+                .arg(encoded(&shell_command(parts, Dialect::PowerShell)))
+                .output()
+                .unwrap();
+            let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+            (text, out.status.code())
+        };
+        let (out, code) = run(&[
+            part("set.ps1", "# dir: x\n$greeting = 'hi'\nfunction Say($w) { \"say $w\" }\n"),
+            part("main.ps1", "Write-Output $greeting\nSay ok\n"),
+        ]);
+        assert_eq!(out, "\u{1e}ttr start 0\n\u{1e}ttr end 0 0\n\u{1e}ttr start 1\nhi\nsay ok\n");
+        assert_eq!(code, Some(0));
+        let (out, code) = run(&[
+            part("bad.ps1", "'half'\nreturn\n'never'\n"),
+            part("main.ps1", "throw 'broken'\n"),
+        ]);
+        assert_eq!(out, "\u{1e}ttr start 0\nhalf\n\u{1e}ttr end 0 0\n\u{1e}ttr start 1\n");
+        assert_eq!(code, Some(1));
+        // A program's exit code ends the run.
+        let exits = if cfg!(windows) { "cmd /c exit 3" } else { "sh -c 'exit 3'" };
+        let (out, code) =
+            run(&[part("bad.ps1", &format!("{exits}\n'after'\n")), part("m.ps1", "'main'\n")]);
+        assert_eq!(out, "\u{1e}ttr start 0\nafter\n\u{1e}ttr end 0 3\n");
+        assert_eq!(code, Some(3));
+        // One part: no marks, and its exit code.
+        let (out, code) = run(&[part("one.ps1", &format!("'one'\n{exits}\n"))]);
+        assert_eq!((out.as_str(), code), ("one\n", Some(3)));
+        assert_eq!(run(&[part("ok.ps1", "# nothing\n")]), (String::new(), Some(0)));
     }
 }

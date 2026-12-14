@@ -81,6 +81,9 @@ pub struct Settings {
     /// The program and its arguments the command goes after. Empty: `sh -c`, or `cmd /C` on
     /// Windows.
     pub shell: Vec<String>,
+    /// The program that runs `.ps1` scripts, and its arguments before `-EncodedCommand`. Empty:
+    /// `pwsh -NoProfile -NonInteractive`, or Windows PowerShell where `pwsh` isn't installed.
+    pub powershell: Vec<String>,
     /// Width of the tasks window, in columns.
     pub tasks_width: u16,
 }
@@ -92,6 +95,7 @@ impl Default for Settings {
             force_color: true,
             stop_timeout_secs: 5,
             shell: Vec::new(),
+            powershell: Vec::new(),
             tasks_width: 36,
         }
     }
@@ -113,6 +117,28 @@ impl Settings {
         }
         if cfg!(windows) { vec!["cmd".into(), "/C".into()] } else { vec!["sh".into(), "-c".into()] }
     }
+
+    /// What runs a `.ps1` script, before `-EncodedCommand` and the command.
+    pub fn powershell(&self) -> Vec<String> {
+        if !self.powershell.is_empty() {
+            return self.powershell.clone();
+        }
+        let program = if cfg!(windows) && !on_path("pwsh") { "powershell" } else { "pwsh" };
+        [program, "-NoProfile", "-NonInteractive"].map(String::from).to_vec()
+    }
+}
+
+/// Whether a program is in a folder of `PATH`.
+pub fn on_path(program: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let names: Vec<String> = if cfg!(windows) {
+        vec![format!("{program}.exe"), format!("{program}.cmd"), program.to_owned()]
+    } else {
+        vec![program.to_owned()]
+    };
+    std::env::split_paths(&path).any(|dir| names.iter().any(|name| dir.join(name).is_file()))
 }
 
 /// The folder a task runs in: `dir` as written, against `base`, the folder ttr started in.

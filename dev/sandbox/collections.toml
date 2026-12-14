@@ -85,3 +85,12 @@ script = "edge cases/unknown command.sh"
 
 [[collection.item]]
 script = "edge cases/include fails.sh"
+
+[[collection]]
+name = "powershell"
+
+[[collection.item]]
+script = "powershell/hello.ps1"
+
+[[collection.item]]
+script = "powershell/fails.ps1"
