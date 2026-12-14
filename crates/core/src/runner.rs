@@ -297,23 +297,33 @@ mod tests {
         assert!(spawn(1, spec, notify).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn stop_ends_the_whole_group() {
-        let dir = tempfile::tempdir().unwrap();
-        let (notify, rx) = collect();
-        let shell = shell();
-        let env = BTreeMap::new();
-        // A child that would outlive its shell, and keep the pipe open, if only the shell went.
-        let command = "sleep 30 & echo started; wait";
-        let spec = Spec { shell: &shell, command, dir: dir.path(), env: &env, force_color: false };
-        let pid = spawn(2, spec, notify).unwrap();
-        match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
-            RunEvent::Output { text, .. } => assert!(text.contains("started")),
-            other => panic!("{other:?}"),
+        // A child that would outlive its shell, and keep the pipe open, if only the shell went;
+        // and the shell's last command, which it runs in its place.
+        let commands = if crate::is_cmd(&shell()) {
+            vec!["echo started & ping -n 30 127.0.0.1 >nul"]
+        } else {
+            vec!["sleep 30 & echo started; wait", "echo started; sleep 30"]
+        };
+        for command in commands {
+            let dir = tempfile::tempdir().unwrap();
+            let (notify, rx) = collect();
+            let shell = shell();
+            let env = BTreeMap::new();
+            let spec =
+                Spec { shell: &shell, command, dir: dir.path(), env: &env, force_color: false };
+            let pid = spawn(2, spec, notify).unwrap();
+            match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+                RunEvent::Output { text, .. } => assert!(text.contains("started"), "{command}"),
+                other => panic!("{command}: {other:?}"),
+            }
+            let asked = std::time::Instant::now();
+            stop(pid, false);
+            let (_, exit) = run_to_end(&rx);
+            assert!(asked.elapsed() < Duration::from_secs(10), "{command}: {exit:?}");
+            #[cfg(unix)]
+            assert_eq!(exit, Exit::Signal(libc::SIGTERM), "{command}");
         }
-        stop(pid, false);
-        let (_, exit) = run_to_end(&rx);
-        assert_eq!(exit, Exit::Signal(libc::SIGTERM));
     }
 }

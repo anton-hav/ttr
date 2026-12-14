@@ -440,7 +440,6 @@ fn moves_the_data_dir() {
     assert_eq!(app.model.find_task("web/x"), Ok((0, 0)));
 }
 
-#[cfg(unix)]
 #[test]
 fn stops_and_restarts() {
     let dir = tempfile::tempdir().unwrap();
